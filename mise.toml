@@ -1,0 +1,22 @@
+[env]
+PORT = "9999"
+DB_PATH = "phemius.duckdb"
+INVITE_SECRET = "phemius-local"
+INFERENCE_API = "https://opencode.ai/inference"
+INFERENCE_API_KEY = ""
+
+[tools]
+rust = "stable"
+cargo-binstall = "latest"
+
+[tasks.run]
+run = "cargo run"
+
+[tasks.verify]
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings", "cargo test"]
+
+[tasks.test]
+run = "cargo test"
+
+[tasks.fmt]
+run = "cargo fmt"

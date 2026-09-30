@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+.DS_Store
+*.swp
+*.swo
+*~
+target/
+*.duckdb
+*.duckdb.wal
+Dockerfile*
+.dockerignore
