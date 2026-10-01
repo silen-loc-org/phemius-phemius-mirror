@@ -38,9 +38,10 @@ The service is available at <http://localhost:8080>; `/up` is the health endpoin
 | `DB_PATH` | `phemius.duckdb` (Docker: `/data/phemius.duckdb`) | DuckDB database file. Store it on persistent storage in deployed environments. Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
 | `INVITE_SECRET` | Unset | Enables `/auth/invites` to create one-time signup links. The secret is entered on that page; an empty or unset value disables invites and signup. |
-| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` on startup. Destructive; do not enable with production data. |
+| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `admin` and password `admin`. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS so session cookies are only sent over secure connections. |
 | `INFERENCE_API` | `https://opencode.ai/inference` | Base URL for the OpenCode Console inference API. The server initializes a reusable HTTP client with this URL. |
-| `INFERENCE_API_KEY` | Unset | Optional service account key sent as a Bearer token by the inference client. Create a key in the OpenCode Console. |
+| `GO_AI_API_KEY` | Unset | OpenCode Console service account key sent as a Bearer token by the server. Set it in `.env`; it is never exposed to the browser. `INFERENCE_API_KEY` is also accepted as a fallback. |
+| `INFERENCE_MODEL` | `gpt-5-nano` | Server-side model used for chat. Users cannot select or view the model. |
 
-The chat screen is currently a placeholder; sending messages and calling inference are not implemented yet. Keep `.env` private. `RESET_DB=true` only removes the DuckDB database file at startup and should only be used for disposable local data.
+The chat sends conversation turns through the server to the matching OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini endpoint. Completed transcripts are stored in DuckDB and are available on the login-protected `/debug` page, which loads conversations in pages as you scroll. Keep `.env` private. `RESET_DB=true` recreates the DuckDB database and seeds the `admin` / `admin` account at startup; only use it for disposable local data.

@@ -4,21 +4,21 @@
 
 # Files or folders to ignore in the file browser view.
 # Examples: "docs/temp", "skills/", "notes.txt"
-#ignore_for_view = []
+# ignore_for_view = []
 
 # Tabs to display. If empty or not present, all tabs are shown.
-#tabs = []
+# tabs = []
 
 # Whether the repository can be deleted from the UI.
-#deleteable = false
+# deleteable = false
 
 # Whether the repository is private (read operations require authentication).
-#private = false
+# private = false
 
 [present]
 # Markdown files to include in the presentation view.
-#files = []
+# files = []
 
 [paper]
 # Directory whose Markdown pages form the long-form Paper view.
-#dir = "paper"
+# dir = "paper"
