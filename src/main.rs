@@ -306,7 +306,6 @@ fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                         @if logged_in {
                             a class="nav-link" href="/" { "Chat" }
                             a class="nav-link" href="/library" { "Library" }
-                            a class="nav-link" href="/debug" { "Debug" }
                             a class="nav-link nav-add" href="/songs/new" { "+ Add music" }
                         } @else {
                             a class="nav-link" href="/auth/login" { "Log in" }
@@ -314,6 +313,7 @@ fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                         }
                         @if logged_in {
                             form class="account" method="post" action="/auth/logout" { button class="btn btn-ghost btn-sm" type="submit" { "Log out" } }
+                            a class="nav-link nav-debug" href="/debug" { "Debug" }
                         }
                     }
                 }
