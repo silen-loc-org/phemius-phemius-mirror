@@ -29,19 +29,21 @@ FROM debian:bookworm-slim AS runtime
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates gosu \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system phemius \
     && useradd --system --gid phemius --home-dir /app --no-create-home phemius \
-    && mkdir -p /data \
-    && chown phemius:phemius /data
+    && mkdir -p /storage \
+    && chown phemius:phemius /storage
 
 COPY --from=builder --chown=phemius:phemius /usr/local/bin/phemius /app/phemius
 COPY --from=builder --chown=phemius:phemius /app/static /app/static
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-ENV PORT=80 DB_PATH=/data/phemius.duckdb
-VOLUME ["/data"]
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+ENV PORT=80
+VOLUME ["/storage"]
 EXPOSE 80
-USER phemius
 
-ENTRYPOINT ["./phemius"]
+ENTRYPOINT ["docker-entrypoint.sh"]

@@ -15,15 +15,16 @@ The app listens at <http://localhost:9080>. To create an account, visit `/auth/i
 
 ## Docker
 
-The release image runs as an unprivileged user, listens on port 80, and persists DuckDB (including FLAC BLOBs) in `/data`.
+The release image runs as an unprivileged user, listens on port 80, and persists DuckDB (including FLAC BLOBs) in `/storage`.
 
 ```sh
 printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 64)" > .env
 printf 'INVITE_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+printf 'DB_PATH=%s\n' '/storage/phemius.duckdb' >> .env
 docker build -t phemius .
 docker run -d --name phemius --restart unless-stopped \
   -p 8080:80 \
-  -v phemius-data:/data \
+  -v phemius-data:/storage \
   --env-file .env \
   phemius
 ```
@@ -35,7 +36,7 @@ The service is available at <http://localhost:8080>; `/up` is the health endpoin
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8080` (Docker: `80`) | TCP port for the HTTP server. |
-| `DB_PATH` | `phemius.duckdb` (Docker: `/data/phemius.duckdb`) | DuckDB database file. Store it on persistent storage in deployed environments. Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
+| `DB_PATH` | `phemius.duckdb` | DuckDB database file. Store it on persistent storage in deployed environments (the Docker image uses `/storage/phemius.duckdb`, set at runtime). Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
 | `INVITE_SECRET` | Unset | Enables `/auth/invites` to create one-time signup links. The secret is entered on that page; an empty or unset value disables invites and signup. |
 | `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `admin` and password `admin`. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
