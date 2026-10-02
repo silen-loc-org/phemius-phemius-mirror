@@ -32,6 +32,8 @@ use uuid::Uuid;
 
 const SESSION_COOKIE_NAME: &str = "phemius_session";
 const MAX_AUDIO_SIZE: usize = 100 * 1024 * 1024;
+const DEFAULT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct Config {
     port: u16,
@@ -42,7 +44,7 @@ struct Config {
     inference_api_key: Option<String>,
     inference_model: String,
     session_key: Key,
-    cache_control: Option<String>,
+    cache_control: String,
 }
 
 struct AppState {
@@ -156,8 +158,33 @@ struct StoredConversation {
     updated_at: String,
 }
 
+/// Opens `DuckDB`, waiting briefly if another process still holds the file lock
+/// (for example while a previous instance shuts down during a restart).
+fn open_database(path: &str) -> Result<Connection> {
+    const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + LOCK_TIMEOUT;
+    loop {
+        match Connection::open(path) {
+            Ok(connection) => return Ok(connection),
+            Err(error) if is_lock_conflict(&error) && std::time::Instant::now() < deadline => {
+                log::warn!("DuckDB at {path} is locked ({error}); retrying…");
+                std::thread::sleep(RETRY_INTERVAL);
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("opening DuckDB at {path}"));
+            }
+        }
+    }
+}
+
+fn is_lock_conflict(error: &duckdb::Error) -> bool {
+    let message = error.to_string();
+    message.contains("Could not set lock") || message.contains("Conflicting lock")
+}
+
 fn database(path: &str) -> Result<Connection> {
-    let connection = Connection::open(path).with_context(|| format!("opening DuckDB at {path}"))?;
+    let connection = open_database(path)?;
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS users (
             id VARCHAR PRIMARY KEY,
@@ -286,21 +313,21 @@ fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
-                link rel="icon" type="image/svg+xml" href="/assets/music-spell.svg";
+                link rel="icon" type="image/svg+xml" href=(format!("/assets/music-spell.svg?v={APP_VERSION}"));
                 title { (title) " · Phemius" }
                 link rel="preconnect" href="https://fonts.googleapis.com";
                 link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous";
                 link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600;7..72,700&display=swap";
-                link rel="stylesheet" href="/assets/daisyui.css";
-                link rel="stylesheet" href="/assets/app.css";
-                script src="/assets/h.js" defer {};
-                script src="/assets/chat.js" defer {};
+                link rel="stylesheet" href=(format!("/assets/daisyui.css?v={APP_VERSION}"));
+                link rel="stylesheet" href=(format!("/assets/app.css?v={APP_VERSION}"));
+                script src=(format!("/assets/h.js?v={APP_VERSION}")) defer {};
+                script src=(format!("/assets/chat.js?v={APP_VERSION}")) defer {};
             }
             body {
                 header class="site-header" {
                     div class="navbar header-inner" {
                         a class="brand" href="/" aria-label="Phemius home" {
-                            img class="brand-mark" src="/assets/music-spell.svg" alt="" aria-hidden="true";
+                            img class="brand-mark" src=(format!("/assets/music-spell.svg?v={APP_VERSION}")) alt="" aria-hidden="true";
                             span { "Phemius" }
                         }
                         nav class="primary-nav" aria-label="Primary" {
@@ -348,11 +375,10 @@ async fn static_asset(state: Data<AppState>, path: web::Path<String>) -> HttpRes
         ),
         _ => return HttpResponse::NotFound().finish(),
     };
-    let mut response = HttpResponse::Ok();
-    if let Some(cache_control) = &state.config.cache_control {
-        response.insert_header((header::CACHE_CONTROL, cache_control.as_str()));
-    }
-    response.content_type(content_type).body(contents)
+    HttpResponse::Ok()
+        .insert_header((header::CACHE_CONTROL, state.config.cache_control.as_str()))
+        .content_type(content_type)
+        .body(contents)
 }
 
 fn current_user(identity: Option<&Identity>) -> Option<String> {
@@ -465,7 +491,7 @@ fn chat_page(inference_configured: bool) -> Markup {
             }
             div class="chat-space" id="chat-messages" aria-label="Chat conversation" aria-live="polite" {
                 div class="chat-welcome" {
-                    img class="chat-mark" src="/assets/music-spell.svg" alt="" aria-hidden="true";
+                    img class="chat-mark" src=(format!("/assets/music-spell.svg?v={APP_VERSION}")) alt="" aria-hidden="true";
                     h2 { "Your conversation starts here" }
                     p { "Ask anything, or let the conversation find its way." }
                 }
@@ -1969,7 +1995,8 @@ fn config_from_env() -> Result<Config> {
         session_key,
         cache_control: env::var("CACHE_CONTROL")
             .ok()
-            .filter(|value| !value.trim().is_empty()),
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_CACHE_CONTROL.to_string()),
     })
 }
 
