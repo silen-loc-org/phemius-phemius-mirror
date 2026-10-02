@@ -1,0 +1,323 @@
+use crate::{
+    state::{AppState, database},
+    views::{layout, layout_markup},
+};
+use actix_identity::Identity;
+use actix_web::{
+    Error, HttpMessage, HttpRequest, HttpResponse,
+    http::{StatusCode, header},
+    web,
+};
+use anyhow::{Result, anyhow};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use duckdb::params;
+use maud::{Markup, html};
+use rand::rngs::OsRng;
+use serde::Deserialize;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct LoginForm {
+    username: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+pub struct SignupForm {
+    username: String,
+    email: String,
+    password: String,
+    invite: String,
+}
+
+#[derive(Deserialize)]
+pub struct InviteForm {
+    invite_secret: String,
+}
+
+#[derive(Deserialize)]
+pub struct SignupQuery {
+    invite: Option<String>,
+}
+
+/// The logged-in user's id, if the session carries a valid identity.
+pub fn current_user(identity: Option<&Identity>) -> Option<String> {
+    identity?.id().ok()
+}
+
+pub fn password_hash(password: &str) -> Result<String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Ok(Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|error| anyhow!(error.to_string()))?
+        .to_string())
+}
+
+pub fn verify_password(password: &str, hash: &str) -> bool {
+    PasswordHash::new(hash).is_ok_and(|parsed| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
+}
+
+/// Whether invite-gated signup is available in this instance.
+pub fn invites_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .invite_secret
+        .as_ref()
+        .is_some_and(|secret| !secret.is_empty())
+}
+
+pub async fn login_page() -> HttpResponse {
+    let body = html! {
+        section class="login-panel" {
+            div class="login-intro" {
+                p class="eyebrow" { "WELCOME BACK" }
+                h1 { "Welcome back." }
+                p { "Sign in to continue to Phemius." }
+            }
+            (login_form())
+            p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invite" } }
+        }
+    };
+    layout("Log in", body, false)
+}
+
+fn login_form() -> Markup {
+    html! {
+        form class="stack-form" method="post" action="/auth/login" {
+            div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" required autofocus; }
+            div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" required; }
+            div class="form-actions" { button class="btn btn-primary" type="submit" { "Log in" } }
+        }
+    }
+}
+
+fn login_form_error(message: &str) -> Markup {
+    html! {
+        section class="login-panel" {
+            div class="login-intro" {
+                p class="eyebrow" { "WELCOME BACK" }
+                h1 { "Welcome back." }
+                p { "Sign in to continue to Phemius." }
+            }
+            div class="alert alert-error" role="alert" {
+                p { (message) }
+            }
+            (login_form())
+            p class="login-footnote" { a class="link" href="/auth/signup" { "Sign up with an invite" } }
+        }
+    }
+}
+
+pub async fn login(
+    form: web::Form<LoginForm>,
+    state: web::Data<AppState>,
+    req: HttpRequest,
+) -> Result<HttpResponse, Error> {
+    let found = {
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+        db.query_row(
+            "SELECT id,password_hash FROM users WHERE username = ?",
+            [&form.username],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .ok()
+    };
+    if let Some((id, _hash)) = found.filter(|(_, hash)| verify_password(&form.password, hash)) {
+        Identity::login(&req.extensions(), id)
+            .map_err(actix_web::error::ErrorInternalServerError)?;
+        return Ok(HttpResponse::SeeOther()
+            .insert_header((header::LOCATION, "/"))
+            .finish());
+    }
+    Ok(HttpResponse::build(StatusCode::UNAUTHORIZED)
+        .content_type("text/html; charset=utf-8")
+        .body(
+            layout_markup(
+                "Log in",
+                &login_form_error("That username and password didn’t match."),
+                false,
+            )
+            .into_string(),
+        ))
+}
+
+pub async fn signup_page(
+    state: web::Data<AppState>,
+    query: web::Query<SignupQuery>,
+) -> HttpResponse {
+    if !invites_enabled(&state) {
+        return HttpResponse::NotFound().finish();
+    }
+    let body = html! {
+        section class="card max-w-sm mx-auto" {
+            div class="card-body gap-4" {
+                p class="eyebrow" { "JOIN THE COLLECTION" }
+                h1 class="card-title" { "Create your account" }
+                p class="opacity-70" { "An invitation is needed to join this private library." }
+                form class="stack-form" method="post" action=(format!("/auth/signup{}", query.invite.as_deref().map(|invite| format!("?invite={invite}")).unwrap_or_default())) {
+                    div class="field" { label for="invite" { "Invite code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
+                    div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" required; }
+                    div class="field" { label for="email" { "Email (optional)" } input class="input" id="email" name="email" type="email"; }
+                    div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" minlength="8" required; }
+                    div class="form-actions" { button class="btn btn-primary" type="submit" { "Create account" } }
+                }
+            }
+        }
+    };
+    layout("Create account", body, false)
+}
+
+pub async fn signup(
+    form: web::Form<SignupForm>,
+    query: web::Query<SignupQuery>,
+    state: web::Data<AppState>,
+) -> Result<HttpResponse, Error> {
+    if !invites_enabled(&state) {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    if form.username.trim().len() < 3 || form.username.trim().len() > 32 || form.password.len() < 8
+    {
+        return Ok(HttpResponse::BadRequest()
+            .body("Username must be 3–32 characters and password at least 8 characters."));
+    }
+    let password_hash =
+        password_hash(&form.password).map_err(actix_web::error::ErrorInternalServerError)?;
+    let invite = if form.invite.trim().is_empty() {
+        query.invite.as_deref().unwrap_or_default()
+    } else {
+        form.invite.trim()
+    };
+    let mut db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let tx = db
+        .transaction()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    let valid = tx
+        .query_row(
+            "SELECT COUNT(*) FROM invites WHERE token = ?",
+            [invite],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+        > 0;
+    if !valid {
+        return Ok(
+            HttpResponse::BadRequest().body("That invite is invalid or has already been used.")
+        );
+    }
+    let user_id = Uuid::new_v4().to_string();
+    let email = form.email.trim();
+    let email = (!email.is_empty()).then_some(email);
+    if let Err(error) = tx.execute(
+        "INSERT INTO users (id,username,email,password_hash,created_at) VALUES (?,?,?,?,?)",
+        params![
+            user_id,
+            form.username.trim(),
+            email,
+            password_hash,
+            chrono::Utc::now().to_rfc3339()
+        ],
+    ) {
+        log::debug!("Signup insert rejected: {error}");
+        return Ok(HttpResponse::Conflict().body("That username is already taken."));
+    }
+    tx.execute("DELETE FROM invites WHERE token = ?", [invite])
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    tx.commit()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    Ok(HttpResponse::SeeOther()
+        .insert_header((header::LOCATION, "/auth/login"))
+        .finish())
+}
+
+pub async fn invite_page(state: web::Data<AppState>) -> HttpResponse {
+    if !invites_enabled(&state) {
+        return HttpResponse::NotFound().finish();
+    }
+    let body = html! {
+        section class="card max-w-sm mx-auto" {
+            div class="card-body gap-4" {
+                p class="eyebrow" { "LIBRARY ADMIN" }
+                h1 class="card-title" { "Create an invite" }
+                p class="opacity-70" { "Enter the configured invite secret to generate a one-time signup link." }
+                form class="stack-form" method="post" action="/auth/invites" {
+                    div class="field" { label for="invite_secret" { "Invite secret" } input class="input" id="invite_secret" name="invite_secret" type="password" required; }
+                    div class="form-actions" { button class="btn btn-primary" type="submit" { "Generate invite link" } }
+                }
+            }
+        }
+    };
+    layout("Create an invite", body, false)
+}
+
+pub async fn create_invite(
+    form: web::Form<InviteForm>,
+    state: web::Data<AppState>,
+    req: HttpRequest,
+) -> Result<HttpResponse, Error> {
+    if state
+        .config
+        .invite_secret
+        .as_deref()
+        .is_none_or(|secret| secret != form.invite_secret)
+    {
+        return Ok(HttpResponse::Unauthorized().body("Invalid invite secret."));
+    }
+    let token = Uuid::new_v4().to_string();
+    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    db.execute(
+        "INSERT INTO invites (token,created_at) VALUES (?,?)",
+        params![token, chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(actix_web::error::ErrorInternalServerError)?;
+    let connection_info = req.connection_info();
+    let link = format!(
+        "{}://{}/auth/signup?invite={token}",
+        connection_info.scheme(),
+        connection_info.host()
+    );
+    log::info!("Generated invite link: {link}");
+    let body = html! {
+        section class="card max-w-sm mx-auto" {
+            div class="card-body gap-4" {
+                p class="eyebrow" { "INVITE READY" }
+                h1 class="card-title" { "Share the link" }
+                p class="opacity-70" { "This link can be used once to create an account." }
+                p { a class="link link-primary" href=(link) { (link) } }
+                a class="btn btn-outline" href="/auth/invites" { "Create another" }
+            }
+        }
+    };
+    Ok(layout("Invite created", body, false))
+}
+
+pub async fn logout(identity: Identity) -> HttpResponse {
+    identity.logout();
+    HttpResponse::SeeOther()
+        .insert_header((header::LOCATION, "/"))
+        .finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_are_hashed_and_verified() {
+        let hash = password_hash("correct horse battery staple").expect("hash password");
+        assert!(verify_password("correct horse battery staple", &hash));
+        assert!(!verify_password("wrong password", &hash));
+    }
+
+    #[test]
+    fn hashes_are_salted_so_they_differ_per_call() {
+        let first = password_hash("same password").expect("hash once");
+        let second = password_hash("same password").expect("hash twice");
+        assert_ne!(first, second);
+        assert!(verify_password("same password", &first));
+        assert!(verify_password("same password", &second));
+    }
+}

@@ -1,0 +1,61 @@
+use actix_web::cookie::Key;
+use anyhow::{Result, anyhow};
+use std::env;
+
+pub const SESSION_COOKIE_NAME: &str = "phemius_session";
+pub const DEFAULT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub struct Config {
+    pub port: u16,
+    pub db_path: String,
+    pub reset_db: bool,
+    pub invite_secret: Option<String>,
+    pub inference_api: String,
+    pub inference_api_key: Option<String>,
+    pub inference_model: String,
+    pub session_key: Key,
+    pub cache_control: String,
+}
+
+/// Reads the process configuration from the environment.
+///
+/// Every setting has a usable default so the app can start with nothing
+/// configured; only a malformed `SESSION_SECRET` is fatal, and that is
+/// reported by [`Result`] for the caller to turn into a startup failure.
+pub fn from_env() -> Result<Config> {
+    let db_path = env::var("DB_PATH").unwrap_or_else(|_| "phemius.duckdb".to_string());
+    let reset_db = env::var("RESET_DB").is_ok_and(|value| value == "true");
+    let session_key = if let Ok(secret) = env::var("SESSION_SECRET") {
+        Key::try_from(secret.as_bytes())
+            .map_err(|_| anyhow!("SESSION_SECRET must contain at least 64 bytes"))?
+    } else {
+        log::warn!("SESSION_SECRET is unset; sessions will be invalidated when the app restarts");
+        Key::generate()
+    };
+    Ok(Config {
+        port: env::var("PORT")
+            .ok()
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(8080),
+        db_path,
+        reset_db,
+        invite_secret: env::var("INVITE_SECRET")
+            .ok()
+            .filter(|secret| !secret.is_empty()),
+        inference_api: env::var("INFERENCE_API")
+            .unwrap_or_else(|_| "https://opencode.ai/inference".to_string())
+            .trim_end_matches('/')
+            .to_string(),
+        inference_api_key: env::var("GO_AI_API_KEY")
+            .or_else(|_| env::var("INFERENCE_API_KEY"))
+            .ok()
+            .filter(|key| !key.trim().is_empty()),
+        inference_model: env::var("INFERENCE_MODEL").unwrap_or_else(|_| "gpt-5-nano".to_string()),
+        session_key,
+        cache_control: env::var("CACHE_CONTROL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_CACHE_CONTROL.to_string()),
+    })
+}
