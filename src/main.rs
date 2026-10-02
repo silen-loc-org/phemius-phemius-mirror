@@ -4,6 +4,8 @@
 //!
 //! - [`config`]: environment-driven settings
 //! - [`db`]: `DuckDB` schema, lazy connection, and queries
+//! - [`db_sandbox`], [`dbtools`], [`sqlguard`]: the chat agent's read-only
+//!   music-database tools and their guard rails
 //! - [`state`]: shared per-application state
 //! - [`inference`]: inference gateway client and SSE helpers
 //! - [`audio`]: decoding and FLAC encoding
@@ -16,10 +18,13 @@ mod auth;
 mod chat;
 mod config;
 mod db;
+mod db_sandbox;
+mod dbtools;
 mod genre;
 mod inference;
 mod library;
 mod songs;
+mod sqlguard;
 mod state;
 mod views;
 

@@ -2,6 +2,7 @@ use crate::{
     auth::current_user,
     config::APP_VERSION,
     db::{self, StoredConversation},
+    dbtools,
     inference::{self, ChatMessage},
     state::{AppState, database},
     views::layout,
@@ -13,10 +14,15 @@ use actix_web::{
     web::{self, Bytes, Data},
 };
 use duckdb::params;
-use futures_util::StreamExt;
 use maud::{Markup, html};
 use serde::Deserialize;
 use uuid::Uuid;
+
+/// Tool round trips allowed per turn before the model is asked to answer.
+const MAX_TOOL_ROUNDS: usize = 8;
+
+/// Characters forwarded per token event when the reply is streamed.
+const TOKEN_CHUNK_CHARS: usize = 96;
 
 #[derive(Deserialize)]
 pub struct ChatRequest {
@@ -107,85 +113,52 @@ pub async fn chat(
         Err(rejection) => return Ok(rejection.to_response()),
     };
 
-    let model = &state.config.inference_model;
-    let (url, payload) = inference::stream_request(&state.inference.api, model, &request.messages);
-
-    let upstream = match state.inference.http.post(url).json(&payload).send().await {
-        Ok(response) => response,
+    let model = state.config.inference_model.clone();
+    let mut messages = request.messages.clone();
+    let reply = match agent_turn(&state, &model, &messages).await {
+        Ok(reply) => reply,
         Err(error) => {
-            log::warn!("Inference request failed: {error}");
+            log::warn!("Agent turn failed: {error:#}");
             return Ok(HttpResponse::BadGateway().json(serde_json::json!({
-                "error": "Could not reach the inference service. Please try again."
+                "error": "The reply could not be generated. Please try again."
             })));
         }
     };
-    if !upstream.status().is_success() {
-        let response = upstream
-            .json::<serde_json::Value>()
-            .await
-            .unwrap_or_default();
-        let message = response
-            .pointer("/error/message")
-            .and_then(serde_json::Value::as_str)
-            .or_else(|| {
-                response
-                    .pointer("/error")
-                    .and_then(serde_json::Value::as_str)
-            })
-            .unwrap_or("The inference service could not complete your request.");
-        return Ok(HttpResponse::BadGateway().json(serde_json::json!({"error": message})));
+    if reply.trim().is_empty() {
+        return Ok(HttpResponse::BadGateway().json(serde_json::json!({
+            "error": "The inference service returned an empty response."
+        })));
     }
 
-    let mut upstream = upstream.bytes_stream();
+    messages.push(ChatMessage {
+        role: "assistant".to_string(),
+        content: reply.clone(),
+    });
     let state = state.clone();
     let conversation_id_for_stream = conversation_id.clone();
-    let model = model.clone();
-    let mut messages = request.messages.clone();
+    let user_id_for_stream = user_id.clone();
     let stream = async_stream::stream! {
-        let mut buffer = Vec::new();
-        let mut reply = String::new();
-        let mut stream_error = None;
-        while let Some(chunk) = upstream.next().await {
-            match chunk {
-                Ok(chunk) => {
-                    buffer.extend_from_slice(&chunk);
-                    while let Some((frame_end, delimiter_len)) = inference::find_sse_frame_end(&buffer) {
-                        let frame: Vec<u8> = buffer.drain(..frame_end).collect();
-                        buffer.drain(..delimiter_len);
-                        if let Some(data) = inference::sse_frame_data(&frame)
-                            && let Some(token) = inference::stream_delta(&model, &data)
-                        {
-                            reply.push_str(&token);
-                            yield Ok::<Bytes, Error>(inference::sse_event("token", &serde_json::json!({"text": token})));
-                        }
-                    }
-                }
-                Err(error) => {
-                    log::warn!("Inference stream failed: {error}");
-                    stream_error = Some("The inference stream was interrupted. Please try again.");
-                    break;
-                }
+        // The agent loop has already produced the whole reply, so it is
+        // forwarded in token-sized pieces for the browser transcript.
+        for chunk in token_chunks(&reply) {
+            yield Ok::<Bytes, Error>(inference::sse_event(
+                "token",
+                &serde_json::json!({"text": chunk}),
+            ));
+        }
+        match store_reply(&state, &user_id_for_stream, &conversation_id_for_stream, &model, &messages) {
+            Ok(()) => {
+                yield Ok(inference::sse_event(
+                    "done",
+                    &serde_json::json!({"conversation_id": conversation_id_for_stream}),
+                ));
             }
-        }
-        if stream_error.is_none() && !buffer.is_empty()
-            && let Some(data) = inference::sse_frame_data(&buffer)
-            && let Some(token) = inference::stream_delta(&model, &data)
-        {
-            reply.push_str(&token);
-            yield Ok(inference::sse_event("token", &serde_json::json!({"text": token})));
-        }
-        if let Some(message) = stream_error {
-            yield Ok(inference::sse_event("error", &serde_json::json!({"error": message})));
-        } else if reply.trim().is_empty() {
-            yield Ok(inference::sse_event("error", &serde_json::json!({"error": "The inference service returned an empty response."})));
-        } else {
-            messages.push(ChatMessage { role: "assistant".to_string(), content: reply });
-            let saved = store_reply(&state, &user_id, &conversation_id_for_stream, &model, &messages);
-            if let Err(error) = saved {
-                log::error!("Could not persist AI conversation {conversation_id_for_stream}: {error}");
-                yield Ok(inference::sse_event("error", &serde_json::json!({"error": "The reply was generated but could not be saved. Please try again."})));
-            } else {
-                yield Ok(inference::sse_event("done", &serde_json::json!({"conversation_id": conversation_id_for_stream})));
+            Err(error) => {
+                log::error!("Could not persist AI conversation {conversation_id_for_stream}: {error:#}");
+                yield Ok(inference::sse_event(
+                    "error",
+                    &serde_json::json!({"error": "The reply was generated but could not be saved. Please try again."}),
+                ));
             }
         }
     };
@@ -194,6 +167,82 @@ pub async fn chat(
         .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
         .insert_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
+}
+
+/// Runs the model with its tools until it answers in prose.
+///
+/// Each round sends the whole transcript; a reply that is a tool call runs
+/// the tool against the sandbox and the result joins the transcript as the
+/// next message. A reply that is not a tool call is the answer. After
+/// [`MAX_TOOL_ROUNDS`] calls the model is asked to answer with what it has,
+/// so a turn always ends with something to read.
+async fn agent_turn(
+    state: &Data<AppState>,
+    model: &str,
+    messages: &[ChatMessage],
+) -> anyhow::Result<String> {
+    let mut history = vec![ChatMessage {
+        role: "system".to_string(),
+        content: dbtools::system_prompt(),
+    }];
+    history.extend(messages.iter().cloned());
+
+    for round in 0..MAX_TOOL_ROUNDS {
+        let reply = complete(state, model, &history).await?;
+        let Some(call) = dbtools::ToolCall::parse(&reply) else {
+            return Ok(reply);
+        };
+        let label = call.to_string();
+        log::info!("Chat agent calls {label} (round {})", round + 1);
+        let dbtools::ToolOutput(result) = call.execute(state).await;
+        history.push(ChatMessage {
+            role: "assistant".to_string(),
+            content: reply,
+        });
+        history.push(ChatMessage {
+            role: "user".to_string(),
+            content: format!("tool result for {label}:\n{result}"),
+        });
+    }
+    history.push(ChatMessage {
+        role: "user".to_string(),
+        content: "No more tool calls. Answer the user now in prose with what you have.".to_string(),
+    });
+    complete(state, model, &history).await
+}
+
+/// One non-streaming model call over the whole history.
+async fn complete(
+    state: &Data<AppState>,
+    model: &str,
+    history: &[ChatMessage],
+) -> anyhow::Result<String> {
+    let (url, payload) = inference::request(&state.inference.api, model, history);
+    let response = state
+        .inference
+        .http
+        .post(url)
+        .json(&payload)
+        .send()
+        .await?
+        .error_for_status()?;
+    let body: serde_json::Value = response.json().await?;
+    inference::response_text(&body)
+        .ok_or_else(|| anyhow::anyhow!("the inference service returned no text"))
+}
+
+/// Splits a reply into token-sized pieces without splitting a character.
+fn token_chunks(reply: &str) -> Vec<&str> {
+    reply
+        .char_indices()
+        .map(|(index, _)| index)
+        .step_by(TOKEN_CHUNK_CHARS)
+        .chain([reply.len()])
+        .collect::<Vec<_>>()
+        .windows(2)
+        .map(|window| &reply[window[0]..window[1]])
+        .filter(|chunk| !chunk.is_empty())
+        .collect()
 }
 
 /// Whether the given transcript id belongs to `user_id`.

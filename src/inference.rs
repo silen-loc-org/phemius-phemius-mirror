@@ -57,23 +57,53 @@ pub fn request(api: &str, model: &str, messages: &[ChatMessage]) -> (String, ser
             serde_json::json!({"model": model, "input": input}),
         )
     } else if model.starts_with("claude-") || model.starts_with("qwen") {
-        (
-            format!("{api}/anthropic/v1/messages"),
-            serde_json::json!({"model": model, "max_tokens": 2048, "messages": messages}),
-        )
-    } else if model.starts_with("gemini-") {
-        let contents = messages
+        // Anthropic keeps instructions out of the transcript: system messages
+        // become the top-level `system` field instead.
+        let (system, turns) = messages
             .iter()
-            .map(|message| {
+            .enumerate()
+            .partition::<Vec<_>, _>(|(_, message)| message.role == "system");
+        let system = system
+            .iter()
+            .map(|(_, message)| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let turns = turns
+            .iter()
+            .map(|(_, message)| serde_json::json!({"role": message.role, "content": message.content}))
+            .collect::<Vec<_>>();
+        let mut payload =
+            serde_json::json!({"model": model, "max_tokens": 2048, "messages": turns});
+        if !system.is_empty() {
+            payload["system"] = serde_json::Value::String(system);
+        }
+        (format!("{api}/anthropic/v1/messages"), payload)
+    } else if model.starts_with("gemini-") {
+        let (system, contents) = messages
+            .iter()
+            .enumerate()
+            .partition::<Vec<_>, _>(|(_, message)| message.role == "system");
+        let contents = contents
+            .iter()
+            .map(|(_, message)| {
                 serde_json::json!({
                     "role": if message.role == "assistant" { "model" } else { "user" },
                     "parts": [{"text": message.content}],
                 })
             })
             .collect::<Vec<_>>();
+        let mut payload = serde_json::json!({"contents": contents});
+        if !system.is_empty() {
+            let system = system
+                .iter()
+                .map(|(_, message)| message.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            payload["system_instruction"] = serde_json::json!({"parts": [{"text": system}]});
+        }
         (
             format!("{api}/google/v1beta/models/{model}:generateContent"),
-            serde_json::json!({"contents": contents}),
+            payload,
         )
     } else {
         (
@@ -83,24 +113,9 @@ pub fn request(api: &str, model: &str, messages: &[ChatMessage]) -> (String, ser
     }
 }
 
-/// As [`request`], but asking the provider to stream its reply.
-///
-/// Gemini enables streaming through the URL suffix instead of a body field,
-/// so `stream` is removed again for that family.
-pub fn stream_request(
-    api: &str,
-    model: &str,
-    messages: &[ChatMessage],
-) -> (String, serde_json::Value) {
-    let (mut url, mut payload) = request(api, model, messages);
-    payload["stream"] = serde_json::Value::Bool(true);
-    if model.starts_with("gemini-") {
-        url = url.replace(":generateContent", ":streamGenerateContent?alt=sse");
-        payload
-            .as_object_mut()
-            .map(|object| object.remove("stream"));
-    }
-    (url, payload)
+/// Formats one server-sent event frame.
+pub fn sse_event(event: &str, data: &serde_json::Value) -> Bytes {
+    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
 }
 
 /// Extracts the reply text from a non-streaming response of any provider.
@@ -146,62 +161,6 @@ pub fn response_text(response: &serde_json::Value) -> Option<String> {
         .pointer("/choices/0/message/content/0/text")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string)
-}
-
-/// Formats one server-sent event frame.
-pub fn sse_event(event: &str, data: &serde_json::Value) -> Bytes {
-    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
-}
-
-/// Locates the next frame boundary as `(frame end, delimiter length)`.
-///
-/// Bytes may arrive split across chunks, so the caller keeps the leftover
-/// buffer and retries. Both `\n\n` and `\r\n\r\n` delimiters are accepted,
-/// and whichever appears first wins.
-pub fn find_sse_frame_end(buffer: &[u8]) -> Option<(usize, usize)> {
-    let lf = buffer.windows(2).position(|window| window == b"\n\n");
-    let crlf = buffer
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .map(|position| (position, 4));
-    match (lf, crlf) {
-        (Some(lf), Some((crlf, 4))) if crlf < lf => Some((crlf, 4)),
-        (Some(lf), _) => Some((lf, 2)),
-        (None, crlf) => crlf,
-    }
-}
-
-/// Pulls the `data:` payload out of a frame, skipping the terminator marker.
-pub fn sse_frame_data(frame: &[u8]) -> Option<String> {
-    let frame = String::from_utf8_lossy(frame);
-    let data = frame
-        .lines()
-        .filter_map(|line| line.strip_prefix("data:"))
-        .map(|line| line.strip_prefix(' ').unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n");
-    (!data.is_empty() && data != "[DONE]").then_some(data)
-}
-
-/// Extracts an incremental token from a streamed provider event.
-pub fn stream_delta(model: &str, data: &str) -> Option<String> {
-    let event = serde_json::from_str::<serde_json::Value>(data).ok()?;
-    let text = if model.starts_with("gpt-") {
-        event.get("delta").and_then(serde_json::Value::as_str)
-    } else if model.starts_with("claude-") || model.starts_with("qwen") {
-        event
-            .pointer("/delta/text")
-            .and_then(serde_json::Value::as_str)
-    } else if model.starts_with("gemini-") {
-        event
-            .pointer("/candidates/0/content/parts/0/text")
-            .and_then(serde_json::Value::as_str)
-    } else {
-        event
-            .pointer("/choices/0/delta/content")
-            .and_then(serde_json::Value::as_str)
-    };
-    text.filter(|text| !text.is_empty()).map(str::to_string)
 }
 
 /// Validates a chat turn before it is forwarded upstream.
@@ -281,52 +240,41 @@ mod tests {
     }
 
     #[test]
-    fn inference_stream_requests_enable_provider_streaming_and_parse_deltas() {
-        let messages = vec![ChatMessage {
-            role: "user".to_string(),
-            content: "Hi".to_string(),
-        }];
-        let (_, openai) = stream_request("https://example.test/inference", "kimi-k2.6", &messages);
-        assert_eq!(openai["stream"], true);
-        assert_eq!(
-            stream_delta(
-                "kimi-k2.6",
-                r#"{"choices":[{"delta":{"content":"Hello"}}]}"#
-            )
-            .as_deref(),
-            Some("Hello")
-        );
+    fn system_messages_leave_the_transcript_in_the_dialects_that_require_it() {
+        let messages = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: "Be brief.".to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "Hi".to_string(),
+            },
+        ];
 
-        let (url, gemini) = stream_request(
+        let (_, payload) = request(
+            "https://example.test/inference",
+            "claude-sonnet-4-6",
+            &messages,
+        );
+        assert_eq!(payload["system"], "Be brief.");
+        assert_eq!(payload["messages"].as_array().map(Vec::len), Some(1));
+
+        let (_, payload) = request(
             "https://example.test/inference",
             "gemini-3.1-pro",
             &messages,
         );
-        assert!(url.ends_with(":streamGenerateContent?alt=sse"));
-        assert!(gemini.get("stream").is_none());
         assert_eq!(
-            stream_delta(
-                "claude-sonnet-4-6",
-                r#"{"type":"content_block_delta","delta":{"text":"world"}}"#
-            )
-            .as_deref(),
-            Some("world")
+            payload["system_instruction"]["parts"][0]["text"],
+            "Be brief."
         );
-    }
+        assert_eq!(payload["contents"].as_array().map(Vec::len), Some(1));
 
-    #[test]
-    fn frames_are_split_on_both_line_feed_delimiters() {
-        let (frame_end, delimiter_len) =
-            find_sse_frame_end(b"data: a\n\ndata: b").expect("find LF-delimited frame");
-        assert_eq!((frame_end, delimiter_len), (7, 2));
-
-        let (frame_end, delimiter_len) =
-            find_sse_frame_end(b"data: a\r\n\r\nrest").expect("find CRLF-delimited frame");
-        assert_eq!((frame_end, delimiter_len), (7, 4));
-
-        assert!(find_sse_frame_end(b"data: a").is_none());
-        assert_eq!(sse_frame_data(b"data: hello").as_deref(), Some("hello"));
-        assert!(sse_frame_data(b"data: [DONE]").is_none());
+        // The OpenAI families keep the system message in the transcript.
+        let (_, payload) = request("https://example.test/inference", "gpt-5.5", &messages);
+        assert_eq!(payload["input"].as_array().map(Vec::len), Some(2));
+        assert_eq!(payload["input"][0]["role"], "system");
     }
 
     #[test]
