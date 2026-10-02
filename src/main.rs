@@ -42,6 +42,7 @@ struct Config {
     inference_api_key: Option<String>,
     inference_model: String,
     session_key: Key,
+    cache_control: Option<String>,
 }
 
 struct AppState {
@@ -323,7 +324,7 @@ fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
     }
 }
 
-async fn static_asset(path: web::Path<String>) -> HttpResponse {
+async fn static_asset(state: Data<AppState>, path: web::Path<String>) -> HttpResponse {
     let (content_type, contents): (&str, &'static [u8]) = match path.as_str() {
         "daisyui.css" => (
             "text/css; charset=utf-8",
@@ -347,7 +348,11 @@ async fn static_asset(path: web::Path<String>) -> HttpResponse {
         ),
         _ => return HttpResponse::NotFound().finish(),
     };
-    HttpResponse::Ok().content_type(content_type).body(contents)
+    let mut response = HttpResponse::Ok();
+    if let Some(cache_control) = &state.config.cache_control {
+        response.insert_header((header::CACHE_CONTROL, cache_control.as_str()));
+    }
+    response.content_type(content_type).body(contents)
 }
 
 fn current_user(identity: Option<&Identity>) -> Option<String> {
@@ -1962,6 +1967,9 @@ fn config_from_env() -> Result<Config> {
             .filter(|key| !key.trim().is_empty()),
         inference_model: env::var("INFERENCE_MODEL").unwrap_or_else(|_| "gpt-5-nano".to_string()),
         session_key,
+        cache_control: env::var("CACHE_CONTROL")
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
     })
 }
 

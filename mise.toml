@@ -5,6 +5,7 @@ RESET_DB = "true"
 INVITE_SECRET = "phemius-local"
 INFERENCE_API = "https://opencode.ai/inference"
 INFERENCE_MODEL = "gpt-5-nano"
+CACHE_CONTROL = false
 
 [tools]
 rust = "stable"
