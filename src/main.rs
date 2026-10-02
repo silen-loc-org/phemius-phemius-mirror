@@ -17,7 +17,11 @@ use maud::{DOCTYPE, Markup, html};
 use metaflac::Tag as FlacTag;
 use rand::rngs::OsRng;
 use serde::Deserialize;
-use std::{env, io::Cursor, sync::Mutex};
+use std::{
+    env,
+    io::Cursor,
+    sync::{Mutex, MutexGuard, Once, OnceLock},
+};
 use symphonia::core::{
     audio::{AudioBuffer, Signal},
     codecs::DecoderOptions,
@@ -48,9 +52,84 @@ struct Config {
 }
 
 struct AppState {
-    db: Mutex<Connection>,
+    db: LazyDatabase,
+    pending_resumed: Once,
     inference: InferenceClient,
     config: Config,
+}
+
+/// Holds the `DuckDB` connection until the first request needs it.
+///
+/// Startup deliberately does not touch the database: a new instance binds its
+/// port and answers `/up` even while the previous instance still holds the
+/// `DuckDB` file lock, so a restart does not have to wait for the old process to
+/// exit. The schema migration runs once, on first use, and later calls reuse the
+/// same connection. If the lock is still held at that point the request fails
+/// with an explanatory error and the next request tries again.
+struct LazyDatabase {
+    path: String,
+    reset_db: bool,
+    connection: OnceLock<Mutex<Connection>>,
+    /// Serializes the one-time open so concurrent first requests share a
+    /// single attempt instead of racing on the database file.
+    opening: Mutex<()>,
+}
+
+impl LazyDatabase {
+    fn new(path: String, reset_db: bool) -> Self {
+        Self {
+            path,
+            reset_db,
+            connection: OnceLock::new(),
+            opening: Mutex::new(()),
+        }
+    }
+
+    /// Opens and migrates the database unless it is already open.
+    fn open(&self) -> Result<()> {
+        if self.connection.get().is_some() {
+            return Ok(());
+        }
+        let _opening = self
+            .opening
+            .lock()
+            .map_err(|error| anyhow!("database open lock poisoned: {error}"))?;
+        if self.connection.get().is_some() {
+            return Ok(());
+        }
+        match open_database(&self.path, self.reset_db) {
+            Ok(connection) => {
+                log::info!("Opened DuckDB at {}", self.path);
+                let _ = self.connection.set(Mutex::new(connection));
+                Ok(())
+            }
+            Err(error) => {
+                let details = format!("{error:#}");
+                if is_lock_conflict(&details) {
+                    log::warn!(
+                        "DuckDB at {} is locked by another instance ({details}); retrying on the next request",
+                        self.path
+                    );
+                    return Err(anyhow!(
+                        "DuckDB at {} is locked by another running instance; stop that instance or point DB_PATH at a different file",
+                        self.path
+                    ));
+                }
+                log::error!("Could not open DuckDB at {}: {details}", self.path);
+                Err(error)
+            }
+        }
+    }
+
+    /// The shared connection, opening the database on first use.
+    fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.open()?;
+        self.connection
+            .get()
+            .expect("connection initialized above")
+            .lock()
+            .map_err(|error| anyhow!("database mutex poisoned: {error}"))
+    }
 }
 
 struct InferenceClient {
@@ -158,33 +237,30 @@ struct StoredConversation {
     updated_at: String,
 }
 
-/// Opens `DuckDB`, waiting briefly if another process still holds the file lock
-/// (for example while a previous instance shuts down during a restart).
-fn open_database(path: &str) -> Result<Connection> {
-    const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-    const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
-    let deadline = std::time::Instant::now() + LOCK_TIMEOUT;
-    loop {
-        match Connection::open(path) {
-            Ok(connection) => return Ok(connection),
-            Err(error) if is_lock_conflict(&error) && std::time::Instant::now() < deadline => {
-                log::warn!("DuckDB at {path} is locked ({error}); retrying…");
-                std::thread::sleep(RETRY_INTERVAL);
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("opening DuckDB at {path}"));
-            }
-        }
+/// Opens `DuckDB` at `path`, migrating the schema and applying `RESET_DB`.
+///
+/// Only called from [`LazyDatabase::open`], so the schema changes run exactly
+/// once per process. A lock conflict is reported to the caller instead of being
+/// waited out: the HTTP server is already listening, so the next request can
+/// succeed once the other instance has released the file.
+fn open_database(path: &str, reset_db: bool) -> Result<Connection> {
+    if reset_db && std::path::Path::new(path).exists() {
+        std::fs::remove_file(path).with_context(|| format!("removing database at {path}"))?;
     }
+    let connection = Connection::open(path).with_context(|| format!("opening DuckDB at {path}"))?;
+    migrate(&connection)?;
+    if reset_db {
+        seed_admin(&connection)?;
+        log::info!("Seeded admin account; log in with username 'admin' and password 'admin'");
+    }
+    Ok(connection)
 }
 
-fn is_lock_conflict(error: &duckdb::Error) -> bool {
-    let message = error.to_string();
+fn is_lock_conflict(message: &str) -> bool {
     message.contains("Could not set lock") || message.contains("Conflicting lock")
 }
 
-fn database(path: &str) -> Result<Connection> {
-    let connection = open_database(path)?;
+fn migrate(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS users (
             id VARCHAR PRIMARY KEY,
@@ -238,7 +314,7 @@ fn database(path: &str) -> Result<Connection> {
     let _ = connection.execute("ALTER TABLE songs DROP COLUMN filename", []);
     connection
         .execute_batch("CREATE INDEX IF NOT EXISTS songs_search_idx ON songs (artist, title);")?;
-    Ok(connection)
+    Ok(())
 }
 
 type PendingAudio = (String, String, String, String, String, String, Vec<u8>);
@@ -262,7 +338,7 @@ fn pending_legacy_audio(db: &Connection) -> Result<Vec<PendingAudio>> {
 }
 
 fn queue_legacy_transcodes(state: &Data<AppState>) {
-    let pending = match state.db.lock() {
+    let pending = match state.db.connection() {
         Ok(db) => match pending_legacy_audio(&db) {
             Ok(pending) => pending,
             Err(error) => {
@@ -271,11 +347,11 @@ fn queue_legacy_transcodes(state: &Data<AppState>) {
             }
         },
         Err(error) => {
-            log::error!("Could not lock database to resume audio conversions: {error}");
+            log::error!("Could not open the database to resume audio conversions: {error}");
             return;
         }
     };
-    if let Ok(db) = state.db.lock()
+    if let Ok(db) = state.db.connection()
         && let Err(error) = db.execute(
             "DELETE FROM songs WHERE status = 'processing' AND audio = X''",
             [],
@@ -296,6 +372,19 @@ fn queue_legacy_transcodes(state: &Data<AppState>) {
             persist_converted_audio(&state, &id, &audio, metadata);
         });
     }
+}
+
+/// The shared database handle used by request handlers.
+///
+/// `DuckDB` is opened and migrated on the first call, so a fresh instance serves
+/// `/up` while a previous one may still hold the file lock. Once the database is
+/// available, conversions left unfinished by an earlier instance are resumed.
+fn database(state: &Data<AppState>) -> Result<MutexGuard<'_, Connection>> {
+    state.db.open()?;
+    state
+        .pending_resumed
+        .call_once(|| queue_legacy_transcodes(state));
+    state.db.connection()
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -456,10 +545,7 @@ async fn library(
         .map(|query| query.into_inner().q.unwrap_or_default())
         .unwrap_or_default();
     let songs = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         search_songs(&db, &query).map_err(actix_web::error::ErrorInternalServerError)?
     };
     let body = html! {
@@ -550,10 +636,7 @@ async fn chat(
         None => Uuid::new_v4().to_string(),
     };
     if request.conversation_id.is_some() {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         let owned_by_user = db
             .query_row(
                 "SELECT COUNT(*) FROM ai_conversations WHERE id = ? AND user_id = ?",
@@ -646,8 +729,7 @@ async fn chat(
             yield Ok(sse_event("error", &serde_json::json!({"error": "The inference service returned an empty response."})));
         } else {
             messages.push(ChatMessage { role: "assistant".to_string(), content: reply });
-            let saved = state.db.lock()
-                .map_err(|error| anyhow!(error.to_string()))
+            let saved = database(&state)
                 .and_then(|db| save_conversation(&db, &user_id, &conversation_id_for_stream, &model, &messages));
             if let Err(error) = saved {
                 log::error!("Could not persist AI conversation {conversation_id_for_stream}: {error}");
@@ -792,10 +874,7 @@ async fn debug_page(
     };
     let page = query.page.unwrap_or(1).max(1);
     let (conversations, has_more) = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         stored_conversations(&db, &user_id, page)
             .map_err(actix_web::error::ErrorInternalServerError)?
     };
@@ -829,10 +908,7 @@ async fn debug_conversations_page(
     };
     let page = query.page.unwrap_or(1).max(1);
     let (conversations, has_more) = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         stored_conversations(&db, &user_id, page)
             .map_err(actix_web::error::ErrorInternalServerError)?
     };
@@ -1041,10 +1117,7 @@ async fn library_search(
         .map(|query| query.into_inner().q.unwrap_or_default())
         .unwrap_or_default();
     let songs = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         search_songs(&db, &query).map_err(actix_web::error::ErrorInternalServerError)?
     };
     Ok(HttpResponse::Ok()
@@ -1068,10 +1141,7 @@ async fn suggest_genre(
 
     let song = request.into_inner();
     let genres = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         let mut statement = db
             .prepare("SELECT DISTINCT trim(genre) FROM songs WHERE trim(genre) <> '' ORDER BY 1")
             .map_err(actix_web::error::ErrorInternalServerError)?;
@@ -1233,10 +1303,7 @@ async fn login(
     req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     let found = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
             "SELECT id,password_hash FROM users WHERE username = ?",
             [&form.username],
@@ -1336,10 +1403,7 @@ async fn signup(
     } else {
         form.invite.trim()
     };
-    let mut db = state
-        .db
-        .lock()
-        .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+    let mut db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
     let tx = db
         .transaction()
         .map_err(actix_web::error::ErrorInternalServerError)?;
@@ -1415,10 +1479,7 @@ async fn create_invite(
         return Ok(HttpResponse::Unauthorized().body("Invalid invite secret."));
     }
     let token = Uuid::new_v4().to_string();
-    let db = state
-        .db
-        .lock()
-        .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
     db.execute(
         "INSERT INTO invites (token,created_at) VALUES (?,?)",
         params![token, chrono::Utc::now().to_rfc3339()],
@@ -1510,10 +1571,7 @@ async fn edit_song_page(
             .finish());
     }
     let song = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
             "SELECT title,artist,album,year,genre FROM songs WHERE id = ? AND status = 'ready'",
             [path.as_str()],
@@ -1579,10 +1637,7 @@ async fn update_song(
     if form.title.trim().is_empty() || form.artist.trim().is_empty() {
         return Ok(HttpResponse::BadRequest().body("Provide a title and artist."));
     }
-    let db = state
-        .db
-        .lock()
-        .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
     let updated = db
         .execute(
             "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=? WHERE id=? AND status='ready'",
@@ -1651,10 +1706,7 @@ async fn upload_song(
     }
     if audio.is_empty() {
         let id = Uuid::new_v4().to_string();
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.execute(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?,?,X'',?,?,?)",
             params![id, title.trim(), artist.trim(), album, year, genre, user_id, chrono::Utc::now().to_rfc3339(), "ready"],
@@ -1665,10 +1717,7 @@ async fn upload_song(
     }
     let id = Uuid::new_v4().to_string();
     {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.execute(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?,?,X'',?,?,?)",
             params![id, title.trim(), artist.trim(), album, year, genre, user_id, chrono::Utc::now().to_rfc3339(), "processing"],
@@ -1693,13 +1742,13 @@ async fn upload_song(
 
 fn persist_converted_audio(state: &AppState, id: &str, source: &[u8], metadata: TrackMetadata) {
     let Ok(converted) = convert_to_flac(source, metadata) else {
-        if let Ok(db) = state.db.lock() {
+        if let Ok(db) = state.db.connection() {
             let _ = db.execute("DELETE FROM songs WHERE id = ?", [id]);
         }
         log::warn!("Failed to decode or encode uploaded audio for song {id}");
         return;
     };
-    if let Ok(db) = state.db.lock()
+    if let Ok(db) = state.db.connection()
         && let Err(error) = db.execute(
             "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
             params![converted.title, converted.artist, converted.album, converted.year, converted.genre, converted.flac, id],
@@ -1720,10 +1769,7 @@ async fn play_song(
         return Ok(HttpResponse::Unauthorized().finish());
     }
     let audio = {
-        let db = state
-            .db
-            .lock()
-            .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?;
+        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
             "SELECT audio FROM songs WHERE id = ? AND status = 'ready'",
             [path.as_str()],
@@ -1962,10 +2008,6 @@ struct TrackMetadata {
 fn config_from_env() -> Result<Config> {
     let db_path = env::var("DB_PATH").unwrap_or_else(|_| "phemius.duckdb".to_string());
     let reset_db = env::var("RESET_DB").is_ok_and(|value| value == "true");
-    if reset_db && std::path::Path::new(&db_path).exists() {
-        std::fs::remove_file(&db_path)
-            .with_context(|| format!("removing database at {db_path}"))?;
-    }
     let session_key = if let Ok(secret) = env::var("SESSION_SECRET") {
         Key::try_from(secret.as_bytes())
             .map_err(|_| anyhow!("SESSION_SECRET must contain at least 64 bytes"))?
@@ -2005,14 +2047,10 @@ async fn main() -> std::io::Result<()> {
     let _ = dotenvy::dotenv();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let config = config_from_env().expect("valid application configuration");
-    let connection = database(&config.db_path).expect("DuckDB initialization failed");
-    if config.reset_db {
-        seed_admin(&connection).expect("admin account seeding failed");
-        log::info!("Seeded admin account; log in with username 'admin' and password 'admin'");
-    }
     let port = config.port;
     let state = Data::new(AppState {
-        db: Mutex::new(connection),
+        db: LazyDatabase::new(config.db_path.clone(), config.reset_db),
+        pending_resumed: Once::new(),
         inference: InferenceClient::new(
             config.inference_api.clone(),
             config.inference_api_key.as_deref(),
@@ -2020,8 +2058,7 @@ async fn main() -> std::io::Result<()> {
         .expect("valid inference client configuration"),
         config,
     });
-    queue_legacy_transcodes(&state);
-    log::info!("Phemius listening on http://0.0.0.0:{port}");
+    log::info!("Phemius listening on http://0.0.0.0:{port}; DuckDB opens on first request");
     HttpServer::new(move || {
         App::new()
             .app_data(state.clone())
@@ -2078,7 +2115,7 @@ mod tests {
 
     #[test]
     fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
-        let db = database(":memory:").expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
         db.execute(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
              VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -2104,7 +2141,7 @@ mod tests {
 
     #[test]
     fn conversations_persist_and_are_paged_per_user() {
-        let db = database(":memory:").expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
         let messages = vec![
             ChatMessage {
                 role: "user".to_string(),
@@ -2153,7 +2190,7 @@ mod tests {
 
     #[test]
     fn recovery_queries_handle_blob_audio() {
-        let db = database(":memory:").expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
         db.execute_batch(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
              VALUES ('pending-with-audio','Title','Artist','','','',X'0102','user-1','2026-01-01','processing'),
@@ -2178,6 +2215,51 @@ mod tests {
             )
             .expect("count pending songs");
         assert_eq!(remaining, 1);
+    }
+
+    #[test]
+    fn lazy_database_defers_open_until_first_use_and_opens_only_once() {
+        let path = std::env::temp_dir().join(format!("phemius-lazy-{}.duckdb", Uuid::new_v4()));
+        let path = path.to_string_lossy().into_owned();
+        let lazy = LazyDatabase::new(path.clone(), false);
+
+        // Nothing is created before the first call: startup never blocks on DuckDB.
+        assert!(!std::path::Path::new(&path).exists());
+        lazy.open().expect("open on first use");
+        assert!(std::path::Path::new(&path).exists());
+
+        {
+            let db = lazy.connection().expect("shared connection");
+            db.execute(
+                "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+                 VALUES ('song-1','Title','Artist','','','',X'0102','user-1','2026-01-01','ready')",
+                [],
+            )
+            .expect("insert through the lazy connection");
+        }
+
+        // A later call reuses the same connection and still sees the data.
+        let db = lazy.connection().expect("reused connection");
+        let title: String = db
+            .query_row("SELECT title FROM songs WHERE id = 'song-1'", [], |row| {
+                row.get(0)
+            })
+            .expect("read row written earlier");
+        assert_eq!(title, "Title");
+        drop(db);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn lock_conflicts_are_recognized_in_duckdb_errors() {
+        assert!(is_lock_conflict(
+            "IO Error: Could not set lock on file \"phemius.duckdb\": Conflicting lock is held"
+        ));
+        assert!(is_lock_conflict("Conflicting lock is held in file"));
+        assert!(!is_lock_conflict(
+            "Catalog Error: Table with name users does not exist"
+        ));
     }
 
     #[test]
@@ -2347,7 +2429,7 @@ mod tests {
 
     #[test]
     fn reset_seed_creates_admin_with_hashed_password() {
-        let db = database(":memory:").expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
         seed_admin(&db).expect("seed admin");
 
         let (username, hash) = db

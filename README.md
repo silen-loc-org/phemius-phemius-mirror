@@ -31,6 +31,10 @@ docker run -d --name phemius --restart unless-stopped \
 
 The service is available at <http://localhost:8080>; `/up` is the health endpoint. Back up the `phemius-data` volume to preserve the accounts and music library.
 
+## Startup and restarts
+
+The process binds its port and answers `/up` without touching DuckDB. The database file is opened, and the schema migration applied, on the first request that needs it. A new instance therefore starts and reports healthy while the previous instance is still running, so a restart only has to stop the old process; the next request that needs the database picks it up. Only one instance can hold a DuckDB file at a time: until the previous one exits, requests that need the database fail with a lock error naming the file, and succeed on a retry afterwards.
+
 ## Environment variables
 
 | Variable | Default | Description |
@@ -39,10 +43,10 @@ The service is available at <http://localhost:8080>; `/up` is the health endpoin
 | `DB_PATH` | `phemius.duckdb` | DuckDB database file. Store it on persistent storage in deployed environments (the Docker image uses `/storage/phemius.duckdb`, set at runtime). Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
 | `INVITE_SECRET` | Unset | Enables `/auth/invites` to create one-time signup links. The secret is entered on that page; an empty or unset value disables invites and signup. |
-| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `admin` and password `admin`. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
+| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `admin` and password `admin`. Applied when the database is first opened, not at startup. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS so session cookies are only sent over secure connections. |
 | `INFERENCE_API` | `https://opencode.ai/inference` | Base URL for the OpenCode Console inference API. The server initializes a reusable HTTP client with this URL. |
 | `GO_AI_API_KEY` | Unset | OpenCode Console service account key sent as a Bearer token by the server. Set it in `.env`; it is never exposed to the browser. `INFERENCE_API_KEY` is also accepted as a fallback. |
 | `INFERENCE_MODEL` | `gpt-5-nano` | Server-side model used for chat. Users cannot select or view the model. |
 
-The chat sends conversation turns through the server to the matching OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini endpoint. Completed transcripts are stored in DuckDB and are available on the login-protected `/debug` page, which loads conversations in pages as you scroll. Keep `.env` private. `RESET_DB=true` recreates the DuckDB database and seeds the `admin` / `admin` account at startup; only use it for disposable local data.
+The chat sends conversation turns through the server to the matching OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini endpoint. Completed transcripts are stored in DuckDB and are available on the login-protected `/debug` page, which loads conversations in pages as you scroll. Keep `.env` private. `RESET_DB=true` recreates the DuckDB database and seeds the `admin` / `admin` account when the database is first opened; only use it for disposable local data.
