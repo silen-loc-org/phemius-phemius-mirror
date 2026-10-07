@@ -11,6 +11,7 @@ pub struct Config {
     pub db_path: String,
     pub reset_db: bool,
     pub admin_username: Option<String>,
+    pub invite_secret: Option<String>,
     pub inference_api: String,
     pub inference_api_key: Option<String>,
     pub inference_model: String,
@@ -51,6 +52,9 @@ pub fn from_env() -> Result<Config> {
         db_path,
         reset_db,
         admin_username,
+        invite_secret: env::var("INVITE_SECRET")
+            .ok()
+            .filter(|secret| !secret.is_empty()),
         inference_api: env::var("INFERENCE_API")
             .unwrap_or_else(|_| "https://opencode.ai/inference".to_string())
             .trim_end_matches('/')

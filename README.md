@@ -11,7 +11,7 @@ mise install
 mise run run
 ```
 
-The app listens at <http://localhost:9080>. Set `ADMIN_USERNAME` to the username that should administer the library. On an empty database, visit `/auth/signup` and create that first admin account before exposing the instance; after signing in, use `/auth/invites` to generate one-time invitation links. Each link expires after 24 hours. `mise.toml` enables `RESET_DB`, which instead seeds the configured admin username with the development password `admin`. Login and account creation use Argon2 password hashes. Set `SESSION_SECRET` to a stable value to preserve sessions across restarts.
+The app listens at <http://localhost:9080>. Set `ADMIN_USERNAME` to the username that should administer the library. On an empty database, visit `/auth/signup` and create that first admin account before exposing the instance; after signing in, use `/auth/invites` to generate one-time invitation links. Each link expires after 24 hours. Configure `INVITE_SECRET` as a recovery path: anyone with it can visit `/auth/invites` and create a one-time signup invite even when the admin cannot sign in. To make the new rescue account the administrator, set `ADMIN_USERNAME` to its username and restart the app. `mise.toml` enables `RESET_DB`, which instead seeds the configured admin username with the development password `admin`. Login and account creation use Argon2 password hashes. Set `SESSION_SECRET` to a stable value to preserve sessions across restarts.
 
 ## Docker
 
@@ -20,6 +20,7 @@ The release image runs as an unprivileged user, listens on port 80, and persists
 ```sh
 printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 64)" > .env
 printf 'ADMIN_USERNAME=%s\n' 'admin' >> .env
+printf 'INVITE_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 printf 'DB_PATH=%s\n' '/storage/phemius.duckdb' >> .env
 docker build -t phemius .
 docker run -d --name phemius --restart unless-stopped \
@@ -43,6 +44,7 @@ The process binds its port and answers `/up` without touching DuckDB. The databa
 | `DB_PATH` | `phemius.duckdb` | DuckDB database file. Store it on persistent storage in deployed environments (the Docker image uses `/storage/phemius.duckdb`, set at runtime). Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
 | `ADMIN_USERNAME` | Unset | Username of the administrator allowed to create invitations. On an empty database, signup is open only for this username to create the initial admin account; create it before exposing the instance. Setting this to an existing account's username makes that account the admin. Once an account exists, new accounts require an invitation. |
+| `INVITE_SECRET` | Unset | Optional recovery credential for creating one-time signup invites at `/auth/invites` when the admin cannot sign in. Keep it private. To give a rescue account admin privileges, change `ADMIN_USERNAME` to its username and restart the app. |
 | `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `ADMIN_USERNAME` (or `admin` if unset) and password `admin`. Applied when the database is first opened, not at startup. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS so session cookies are only sent over secure connections. |
 | `INFERENCE_API` | `https://opencode.ai/inference` | Base URL for the OpenCode Console inference API. The server initializes a reusable HTTP client with this URL. |

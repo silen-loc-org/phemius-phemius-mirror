@@ -37,6 +37,12 @@ pub struct SignupQuery {
 }
 
 #[derive(Deserialize)]
+pub struct InviteForm {
+    #[serde(default)]
+    invite_secret: String,
+}
+
+#[derive(Deserialize)]
 pub struct ResetPasswordForm {
     password: String,
 }
@@ -90,11 +96,7 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 
 /// Whether account setup and invite-based signup are enabled.
 pub fn invites_enabled(state: &AppState) -> bool {
-    state
-        .config
-        .admin_username
-        .as_ref()
-        .is_some_and(|username| !username.is_empty())
+    state.config.admin_username.is_some() || state.config.invite_secret.is_some()
 }
 
 pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
@@ -108,6 +110,9 @@ pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
             (login_form())
             @if invites_enabled(&state) {
                 p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+            }
+            @if state.config.invite_secret.is_some() {
+                p class="login-footnote" { "Locked out of the admin account? " a class="link" href="/auth/invites" { "Create a rescue invite" } }
             }
         }
     };
@@ -318,7 +323,8 @@ pub async fn invite_page(
     if !invites_enabled(&state) {
         return Ok(HttpResponse::NotFound().finish());
     }
-    if !is_admin(&state, identity.as_ref())? {
+    let is_admin = is_admin(&state, identity.as_ref())?;
+    if !is_admin && state.config.invite_secret.is_none() {
         return Ok(if active_user(&state, identity.as_ref())?.is_some() {
             HttpResponse::Forbidden().body("Only the configured admin can create invitations.")
         } else {
@@ -330,10 +336,17 @@ pub async fn invite_page(
     let body = html! {
         section class="card max-w-sm mx-auto" {
             div class="card-body gap-4" {
-                p class="eyebrow" { "LIBRARY ADMIN" }
+                p class="eyebrow" { @if is_admin { "LIBRARY ADMIN" } @else { "ACCOUNT RECOVERY" } }
                 h1 class="card-title" { "Create an invite" }
-                p class="opacity-70" { "Generate a one-time signup link. It expires after 24 hours." }
+                @if is_admin {
+                    p class="opacity-70" { "Generate a one-time signup link. It expires after 24 hours." }
+                } @else {
+                    p class="opacity-70" { "Enter the recovery invite secret configured for this instance to generate a one-time signup link." }
+                }
                 form class="stack-form" method="post" action="/auth/invites" {
+                    @if !is_admin {
+                        div class="field" { label for="invite_secret" { "Recovery invite secret" } input class="input" id="invite_secret" name="invite_secret" type="password" required; }
+                    }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Generate invite link" } }
                 }
             }
@@ -343,6 +356,7 @@ pub async fn invite_page(
 }
 
 pub async fn create_invite(
+    form: web::Form<InviteForm>,
     state: web::Data<AppState>,
     identity: Option<Identity>,
     req: HttpRequest,
@@ -350,7 +364,16 @@ pub async fn create_invite(
     if !invites_enabled(&state) {
         return Ok(HttpResponse::NotFound().finish());
     }
-    if !is_admin(&state, identity.as_ref())? {
+    let is_admin = is_admin(&state, identity.as_ref())?;
+    let secret_matches = state
+        .config
+        .invite_secret
+        .as_deref()
+        .is_some_and(|secret| secret == form.invite_secret);
+    if !is_admin && !secret_matches {
+        if state.config.invite_secret.is_some() {
+            return Ok(HttpResponse::Unauthorized().body("Invalid recovery invite secret."));
+        }
         return Ok(if active_user(&state, identity.as_ref())?.is_some() {
             HttpResponse::Forbidden().body("Only the configured admin can create invitations.")
         } else {
