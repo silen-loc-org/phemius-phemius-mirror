@@ -1,4 +1,4 @@
-use crate::{config::Config, db::LazyDatabase, inference::InferenceClient, youtube::YouTubeClient};
+use crate::{agent::InferenceClient, config::Config, db::LazyDatabase, youtube::YouTubeClient};
 use actix_web::web::Data;
 use anyhow::Result;
 use duckdb::Connection;

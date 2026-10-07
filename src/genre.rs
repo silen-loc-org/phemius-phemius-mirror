@@ -1,6 +1,6 @@
 use crate::{
+    agent::inference::{self, ChatMessage, InferenceClient},
     auth::active_user,
-    inference::{self, ChatMessage, InferenceClient},
     state::{AppState, database},
 };
 use actix_identity::Identity;

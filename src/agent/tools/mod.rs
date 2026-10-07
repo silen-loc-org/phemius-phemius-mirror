@@ -1,11 +1,13 @@
 //! The two tools the chat agent gets for reading the music library.
 //!
-//! Both are thin, model-facing wrappers around [`crate::db_sandbox`]: a query
+//! Both are thin, model-facing wrappers around [`database`]: a query
 //! tool that runs one guarded read-only statement against a temporary copy of
 //! the music tables, and a discovery tool that returns that copy's schema.
 //! Both drop the copy when they return.
 
-use crate::db_sandbox::{query_songs, songs_schema};
+mod database;
+
+use self::database::{query_songs, songs_schema};
 use crate::state::{AppState, database};
 use actix_web::web::{self, Data};
 use serde_json::Value as Json;

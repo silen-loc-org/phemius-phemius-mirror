@@ -1,6 +1,6 @@
 //! Guard rails for the SQL the chat agent is allowed to run.
 //!
-//! The agent never queries the library database directly: [`crate::dbtools`]
+//! The agent never queries the library database directly: [`crate::agent::tools`]
 //! copies the music tables into a throwaway in-memory `DuckDB` first, and the
 //! statement only ever runs there. This module is the second line of defence —
 //! the SQL is parsed with [`sqlparser`] and has to come back as a single,

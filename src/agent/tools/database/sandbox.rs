@@ -7,7 +7,7 @@
 //! live file, from the audio blobs, and from anything but the music tables —
 //! and nothing survives between calls.
 
-use crate::sqlguard::guard_read_only_sql;
+use super::sqlguard::guard_read_only_sql;
 use anyhow::{Context, Result};
 use duckdb::{Config, Connection, params_from_iter, types::Value as DuckValue};
 use serde_json::{Value as Json, json};

@@ -4,34 +4,30 @@
 //!
 //! - [`config`]: environment-driven settings
 //! - [`db`]: `DuckDB` schema, lazy connection, and queries
-//! - [`db_sandbox`], [`dbtools`], [`sqlguard`]: the chat agent's read-only
-//!   music-database tools and their guard rails
+//! - [`agent`]: inference, turn orchestration, and guarded library tools
 //! - [`state`]: shared per-application state
-//! - [`inference`]: inference gateway client and SSE helpers
+//! - [`agent::inference`]: inference gateway client and SSE helpers
 //! - [`audio`]: decoding and FLAC encoding
 //! - [`auth`], [`library`], [`songs`], [`chat`], [`genre`]: request handlers
 //! - [`views`], [`assets`]: markup shell and embedded static files
 
+mod agent;
 mod assets;
 mod audio;
 mod auth;
 mod chat;
 mod config;
 mod db;
-mod db_sandbox;
-mod dbtools;
 mod genre;
-mod inference;
 mod library;
 mod songs;
-mod sqlguard;
 mod state;
 mod views;
 mod youtube;
 
 use crate::{
-    config::SESSION_COOKIE_NAME, db::LazyDatabase, inference::InferenceClient,
-    songs::MAX_AUDIO_SIZE, state::AppState, youtube::YouTubeClient,
+    agent::InferenceClient, config::SESSION_COOKIE_NAME, db::LazyDatabase, songs::MAX_AUDIO_SIZE,
+    state::AppState, youtube::YouTubeClient,
 };
 use actix_identity::{Identity, IdentityMiddleware};
 use actix_session::{SessionMiddleware, storage::CookieSessionStore};

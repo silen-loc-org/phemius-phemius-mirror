@@ -1,8 +1,10 @@
 use crate::{
+    agent::{
+        self,
+        inference::{self, ChatMessage},
+    },
     auth::{active_user, is_admin},
     db::{self, StoredConversation, StoredUser},
-    dbtools,
-    inference::{self, ChatMessage},
     state::{AppState, database},
     views::layout,
 };
@@ -16,9 +18,6 @@ use duckdb::params;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
 use uuid::Uuid;
-
-/// Tool round trips allowed per turn before the model is asked to answer.
-const MAX_TOOL_ROUNDS: usize = 8;
 
 #[derive(Deserialize)]
 pub struct ChatRequest {
@@ -163,7 +162,7 @@ pub async fn chat(
     };
 
     let model = state.config.inference_model.clone();
-    let turn = match agent_turn(&state, &model, &request.messages).await {
+    let turn = match agent::run_turn(&state, &model, &request.messages).await {
         Ok(turn) => turn,
         Err(error) => {
             log::warn!("Agent turn failed: {error:#}");
@@ -174,8 +173,7 @@ pub async fn chat(
             ));
         }
     };
-    let reply = turn.reply;
-    if reply.trim().is_empty() {
+    if turn.reply.trim().is_empty() {
         return Ok(chat_error_response(
             StatusCode::BAD_GATEWAY,
             "The inference service returned an empty response.",
@@ -183,7 +181,8 @@ pub async fn chat(
         ));
     }
 
-    let messages = saved_transcript(&request.messages, &turn.tool_trace, &reply);
+    let messages = turn.saved_transcript(&request.messages);
+    let reply = turn.reply;
     if let Err(error) = store_reply(&state, &user_id, &conversation_id, &model, &messages) {
         log::error!("Could not persist AI conversation {conversation_id}: {error:#}");
         return Ok(chat_error_response(
@@ -218,97 +217,6 @@ pub async fn chat(
         .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
         .insert_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
-}
-
-/// The final reply and tool round trips produced during one agent turn.
-struct AgentTurn {
-    reply: String,
-    tool_trace: Vec<ChatMessage>,
-}
-
-/// Runs the model with its tools until it answers in Markdown.
-///
-/// Each round sends the whole transcript; a reply that is a tool call runs
-/// the tool against the sandbox and the result joins the transcript as the
-/// next message. Those tool round trips are also returned for the saved debug
-/// transcript, but are not included in the browser's chat history. A reply
-/// that is not a tool call is the answer. After [`MAX_TOOL_ROUNDS`] calls the
-/// model is asked to answer with what it has, so a turn always ends with
-/// something to read.
-async fn agent_turn(
-    state: &Data<AppState>,
-    model: &str,
-    messages: &[ChatMessage],
-) -> anyhow::Result<AgentTurn> {
-    let mut history = vec![ChatMessage {
-        role: "system".to_string(),
-        content: dbtools::system_prompt(),
-    }];
-    history.extend(messages.iter().cloned());
-    let mut tool_trace = Vec::new();
-
-    for round in 0..MAX_TOOL_ROUNDS {
-        let reply = complete(state, model, &history).await?;
-        let Some(call) = dbtools::ToolCall::parse(&reply) else {
-            return Ok(AgentTurn { reply, tool_trace });
-        };
-        let label = call.to_string();
-        log::info!("Chat agent calls {label} (round {})", round + 1);
-        let dbtools::ToolOutput(result) = call.execute(state).await;
-        let tool_call = ChatMessage {
-            role: "assistant".to_string(),
-            content: reply,
-        };
-        let tool_result = ChatMessage {
-            role: "user".to_string(),
-            content: format!("tool result for {label}:\n{result}"),
-        };
-        history.push(tool_call.clone());
-        history.push(tool_result.clone());
-        tool_trace.extend([tool_call, tool_result]);
-    }
-    history.push(ChatMessage {
-        role: "user".to_string(),
-        content: "No more tool calls. Answer the user now in Markdown with what you have. Keep simple answers concise.".to_string(),
-    });
-    let reply = complete(state, model, &history).await?;
-    Ok(AgentTurn { reply, tool_trace })
-}
-
-/// Adds internal tool round trips to the persisted transcript, keeping them
-/// out of the browser-supplied conversation used for later turns.
-fn saved_transcript(
-    messages: &[ChatMessage],
-    tool_trace: &[ChatMessage],
-    reply: &str,
-) -> Vec<ChatMessage> {
-    let mut transcript = messages.to_vec();
-    transcript.extend_from_slice(tool_trace);
-    transcript.push(ChatMessage {
-        role: "assistant".to_string(),
-        content: reply.to_string(),
-    });
-    transcript
-}
-
-/// One non-streaming model call over the whole history.
-async fn complete(
-    state: &Data<AppState>,
-    model: &str,
-    history: &[ChatMessage],
-) -> anyhow::Result<String> {
-    let (url, payload) = inference::request(&state.inference.api, model, history);
-    let response = state
-        .inference
-        .http
-        .post(url)
-        .json(&payload)
-        .send()
-        .await?
-        .error_for_status()?;
-    let body: serde_json::Value = response.json().await?;
-    inference::response_text(&body)
-        .ok_or_else(|| anyhow::anyhow!("the inference service returned no text"))
 }
 
 /// Whether the given transcript id belongs to `user_id`.
@@ -574,39 +482,6 @@ fn conversation_rows(conversations: &[StoredConversation], page: usize, has_more
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn saved_transcript_includes_tool_calls_and_results_before_the_answer() {
-        let messages = vec![ChatMessage {
-            role: "user".to_string(),
-            content: "Find Naima".to_string(),
-        }];
-        let tool_trace = vec![
-            ChatMessage {
-                role: "assistant".to_string(),
-                content: r#"{"tool":"db_query","sql":"SELECT title FROM songs"}"#.to_string(),
-            },
-            ChatMessage {
-                role: "user".to_string(),
-                content:
-                    "tool result for db_query(SELECT title FROM songs):\n[{\"title\":\"Naima\"}]"
-                        .to_string(),
-            },
-        ];
-
-        let transcript = saved_transcript(&messages, &tool_trace, "Naima");
-
-        assert_eq!(transcript.len(), 4);
-        assert_eq!(transcript[0].content, "Find Naima");
-        assert!(transcript[1].content.contains("SELECT title FROM songs"));
-        assert!(transcript[2].content.contains("Naima"));
-        assert_eq!(transcript[3].content, "Naima");
-        assert_eq!(
-            messages.len(),
-            1,
-            "the browser conversation stays unchanged"
-        );
-    }
 
     #[test]
     fn markdown_replies_are_rendered_as_safe_html() {
