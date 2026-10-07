@@ -69,6 +69,20 @@ fn song_storage_usage_counts_metadata_even_without_audio() {
 }
 
 #[test]
+fn song_storage_usage_counts_utf8_metadata_bytes() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    db.execute(
+        "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+         VALUES ('utf8','Die Träumerin','','',NULL,'',X'', 'user-1', '2026-01-01', 'processing')",
+        [],
+    )
+    .expect("insert song with non-ASCII metadata");
+
+    let usage = song_storage_usage(&db).expect("measure song storage");
+    assert_eq!(usage.metadata_bytes, "Die Träumerin".len() as i64);
+}
+
+#[test]
 fn song_search_pages_report_when_more_results_remain() {
     let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
     for index in 0..=SONG_PAGE_SIZE {

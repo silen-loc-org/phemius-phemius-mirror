@@ -11,8 +11,8 @@ pub fn song_storage_usage(db: &Connection) -> Result<SongStorageUsage> {
                     CASE WHEN audio = X'' THEN 0 ELSE octet_length(audio) END
                 ), 0) AS BIGINT),
                 CAST(COALESCE(SUM(
-                    octet_length(CAST(title AS BLOB)) + octet_length(CAST(artist AS BLOB))
-                    + octet_length(CAST(album AS BLOB)) + octet_length(CAST(genre AS BLOB))
+                    octet_length(encode(title)) + octet_length(encode(artist))
+                    + octet_length(encode(album)) + octet_length(encode(genre))
                     + CASE WHEN year IS NULL THEN 0 ELSE 2 END
                 ), 0) AS BIGINT)
          FROM songs",
