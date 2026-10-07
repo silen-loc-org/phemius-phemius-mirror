@@ -1,6 +1,5 @@
 use crate::{
     auth::{active_user, is_guest},
-    db,
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -189,8 +188,6 @@ fn import_csv_songs(
                     uploaded_at,
                 ],
             )
-            .map_err(actix_web::error::ErrorInternalServerError)?;
-        db::record_agent_song_change(&transaction, &song_id)
             .map_err(actix_web::error::ErrorInternalServerError)?;
     }
     transaction

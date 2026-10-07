@@ -28,12 +28,8 @@ mod views;
 mod youtube;
 
 use crate::{
-    agent::{InferenceClient, tools::AgentSongCache},
-    config::SESSION_COOKIE_NAME,
-    db::LazyDatabase,
-    songs::MAX_AUDIO_SIZE,
-    state::AppState,
-    youtube::YouTubeClient,
+    agent::InferenceClient, config::SESSION_COOKIE_NAME, db::LazyDatabase, songs::MAX_AUDIO_SIZE,
+    state::AppState, youtube::YouTubeClient,
 };
 use actix_identity::{Identity, IdentityMiddleware};
 use actix_session::{SessionMiddleware, storage::CookieSessionStore};
@@ -61,7 +57,6 @@ async fn main() -> std::io::Result<()> {
     let config = config::from_env().expect("valid application configuration");
     let port = config.port;
     let state = Data::new(AppState {
-        agent_song_cache: AgentSongCache::new(config.agent_cache_path.clone()),
         db: LazyDatabase::new(
             config.db_path.clone(),
             config.reset_db,

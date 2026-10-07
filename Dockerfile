@@ -43,7 +43,8 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-ENV PORT=80
+ENV PORT=80 \
+    DB_PATH=/storage/phemius.duckdb
 VOLUME ["/storage"]
 EXPOSE 80
 

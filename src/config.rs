@@ -1,9 +1,6 @@
 use actix_web::cookie::Key;
 use anyhow::{Result, anyhow};
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::env;
 
 pub const SESSION_COOKIE_NAME: &str = "phemius_session";
 pub const DEFAULT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
@@ -12,7 +9,6 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Config {
     pub port: u16,
     pub db_path: String,
-    pub agent_cache_path: String,
     pub reset_db: bool,
     pub admin_username: Option<String>,
     pub invite_secret: Option<String>,
@@ -30,13 +26,6 @@ pub struct Config {
 /// reported by [`Result`] for the caller to turn into a startup failure.
 pub fn from_env() -> Result<Config> {
     let db_path = env::var("DB_PATH").unwrap_or_else(|_| "phemius.duckdb".to_string());
-    let agent_cache_path = env::var("AGENT_CACHE_PATH")
-        .ok()
-        .filter(|path| !path.trim().is_empty())
-        .unwrap_or_else(|| format!("{db_path}.agent-cache.duckdb"));
-    if paths_refer_to_same_file(&db_path, &agent_cache_path) {
-        return Err(anyhow!("AGENT_CACHE_PATH must be different from DB_PATH"));
-    }
     let reset_db = env::var("RESET_DB").is_ok_and(|value| value == "true");
     let admin_username = env::var("ADMIN_USERNAME")
         .ok()
@@ -61,7 +50,6 @@ pub fn from_env() -> Result<Config> {
             .and_then(|port| port.parse().ok())
             .unwrap_or(8080),
         db_path,
-        agent_cache_path,
         reset_db,
         admin_username,
         invite_secret: env::var("INVITE_SECRET")
@@ -82,29 +70,4 @@ pub fn from_env() -> Result<Config> {
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_CACHE_CONTROL.to_string()),
     })
-}
-
-fn paths_refer_to_same_file(first: &str, second: &str) -> bool {
-    if first == second {
-        return true;
-    }
-    let first = resolved_path(first);
-    let second = resolved_path(second);
-    first == second
-}
-
-fn resolved_path(path: &str) -> PathBuf {
-    let path = Path::new(path);
-    if let Ok(path) = fs::canonicalize(path) {
-        return path;
-    }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let parent = fs::canonicalize(parent).unwrap_or_else(|_| {
-        if parent.is_absolute() {
-            parent.to_path_buf()
-        } else {
-            env::current_dir().unwrap_or_default().join(parent)
-        }
-    });
-    parent.join(path.file_name().unwrap_or_default())
 }

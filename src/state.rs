@@ -1,9 +1,4 @@
-use crate::{
-    agent::{InferenceClient, tools::AgentSongCache},
-    config::Config,
-    db::LazyDatabase,
-    youtube::YouTubeClient,
-};
+use crate::{agent::InferenceClient, config::Config, db::LazyDatabase, youtube::YouTubeClient};
 use actix_web::web::Data;
 use anyhow::Result;
 use duckdb::Connection;
@@ -12,7 +7,6 @@ use std::sync::{MutexGuard, Once};
 /// State shared by every request handler.
 pub struct AppState {
     pub db: LazyDatabase,
-    pub agent_song_cache: AgentSongCache,
     /// Guards the one-time resume of conversions left over from a previous run.
     pub pending_resumed: Once,
     pub inference: InferenceClient,

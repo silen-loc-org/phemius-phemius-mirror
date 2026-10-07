@@ -1,7 +1,6 @@
 use crate::{
     audio::TrackMetadata,
     auth::{active_user, is_guest},
-    db,
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -92,10 +91,6 @@ pub async fn upload_song(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?,?,X'',?,?,?)",
             params![id, metadata.title.trim(), metadata.artist.trim(), metadata.album, year_value, metadata.genre, user_id, chrono::Utc::now().to_rfc3339(), status],
         ).map_err(actix_web::error::ErrorInternalServerError)?;
-        if status == "ready" {
-            db::record_agent_song_change(&tx, &id)
-                .map_err(actix_web::error::ErrorInternalServerError)?;
-        }
         tx.commit()
             .map_err(actix_web::error::ErrorInternalServerError)?;
     }

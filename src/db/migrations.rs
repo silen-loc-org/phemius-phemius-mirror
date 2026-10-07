@@ -1,10 +1,8 @@
 use anyhow::Result;
-use duckdb::{Connection, params};
-use uuid::Uuid;
+use duckdb::Connection;
 
 pub fn migrate(connection: &Connection) -> Result<()> {
     create_base_tables(connection)?;
-    create_agent_cache_tables(connection)?;
     migrate_auth_schema(connection)?;
     migrate_song_schema(connection)?;
     Ok(())
@@ -52,32 +50,6 @@ fn create_base_tables(connection: &Connection) -> Result<()> {
             status VARCHAR NOT NULL DEFAULT 'ready'
         );",
     )?;
-    Ok(())
-}
-
-fn create_agent_cache_tables(connection: &Connection) -> Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_cache_revision (
-            id INTEGER PRIMARY KEY,
-            source_id VARCHAR NOT NULL,
-            revision BIGINT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS agent_song_changes (
-            song_id VARCHAR PRIMARY KEY,
-            revision BIGINT NOT NULL
-        );",
-    )?;
-    let source_rows: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM agent_cache_revision WHERE id = 1",
-        [],
-        |row| row.get(0),
-    )?;
-    if source_rows == 0 {
-        connection.execute(
-            "INSERT INTO agent_cache_revision (id,source_id,revision) VALUES (1,?,0)",
-            params![Uuid::new_v4().to_string()],
-        )?;
-    }
     Ok(())
 }
 

@@ -1,12 +1,12 @@
 //! The two tools the chat agent gets for reading the music library.
 //!
 //! Both are thin, model-facing wrappers around [`database`]: a query
-//! tool that runs one guarded read-only statement against a synchronized,
-//! file-backed metadata cache, and a discovery tool that returns its schema.
+//! tool that runs one guarded read-only statement against a temporary copy of
+//! the music tables, and a discovery tool that returns that copy's schema.
+//! Both drop the copy when they return.
 
 mod database;
 
-pub use self::database::AgentSongCache;
 use self::database::{query_songs, songs_schema};
 use crate::state::{AppState, database};
 use actix_web::web::{self, Data};
@@ -50,10 +50,10 @@ impl ToolCall {
         }
     }
 
-    /// Synchronizes the file-backed cache, then renders the answer.
+    /// Runs the call against a fresh sandbox and renders the answer.
     ///
     /// The blocking `DuckDB` work happens on the blocking pool, so the async
-    /// worker keeps answering while the cache is synchronized and queried.
+    /// worker keeps answering while the copy is built and read.
     pub async fn execute(self, state: &Data<AppState>) -> ToolOutput {
         let state = state.clone();
         let job = move || -> Json {
@@ -66,21 +66,12 @@ impl ToolCall {
                     });
                 }
             };
-            if let Err(error) = state.agent_song_cache.sync(&library) {
-                log::warn!("Agent metadata cache could not synchronize: {error:#}");
-                return serde_json::json!({
-                    "error": "The music library cache is not available right now."
-                });
-            }
-            drop(library);
             match self {
-                Self::Query { sql } => {
-                    query_songs(&state.agent_song_cache, &sql).unwrap_or_else(|error| {
-                        log::info!("Rejected sandbox query: {error:#}");
-                        serde_json::json!({ "error": format!("{error:#}") })
-                    })
-                }
-                Self::Discovery => songs_schema(&state.agent_song_cache).unwrap_or_else(|error| {
+                Self::Query { sql } => query_songs(&library, &sql).unwrap_or_else(|error| {
+                    log::info!("Rejected sandbox query: {error:#}");
+                    serde_json::json!({ "error": format!("{error:#}") })
+                }),
+                Self::Discovery => songs_schema(&library).unwrap_or_else(|error| {
                     log::warn!("Music schema discovery failed: {error:#}");
                     serde_json::json!({ "error": format!("{error:#}") })
                 }),
@@ -130,7 +121,7 @@ pub fn system_prompt() -> String {
          Tools:\n\
          - {{\"tool\": \"{DISCOVERY_TOOL}\"}}: see what data the library exposes.\n\
          - {{\"tool\": \"{QUERY_TOOL}\", \"sql\": \"...\"}}: run one read-only SQL \
-          statement against a synchronized file-backed metadata cache.\n\n\
+         statement against a temporary in-memory copy of the music tables.\n\n\
          The copy holds only user-facing track metadata in `songs`: title, \
          artist, album, year, and genre. Internal IDs, upload details, \
          processing status, and audio data are not exposed.\n\

@@ -41,8 +41,7 @@ The process binds its port and answers `/up` without touching DuckDB. The databa
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8080` (Docker: `80`) | TCP port for the HTTP server. |
-| `DB_PATH` | `phemius.duckdb` | DuckDB database file. Store it on persistent storage in deployed environments (the Docker image uses `/storage/phemius.duckdb`, set at runtime). Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
-| `AGENT_CACHE_PATH` | `${DB_PATH}.agent-cache.duckdb` | Persistent DuckDB cache used by agent queries. It contains only ready-song metadata (title, artist, album, year, genre), is synchronized from `DB_PATH`, and can be deleted and rebuilt if needed. Keep it on persistent storage to avoid a full rebuild after each restart. |
+| `DB_PATH` | `phemius.duckdb` (Docker: `/storage/phemius.duckdb`) | DuckDB database file. Store it on persistent storage in deployed environments. Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
 | `ADMIN_USERNAME` | Unset | Username of the administrator allowed to create invitations. Signup itself only asks for a username; the account whose username matches this setting has admin privileges. Set it to an existing account's username to promote that account. |
 | `INVITE_SECRET` | Unset | Credential for creating one-time signup invitations at `/auth/invites`, including during first-time setup when no admin can sign in. Keep it private. To give a rescue account admin privileges, change `ADMIN_USERNAME` to its username and restart the app. |

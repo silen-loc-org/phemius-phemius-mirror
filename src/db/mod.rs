@@ -56,9 +56,7 @@ pub(super) use connection::{is_lock_conflict, open_database};
 pub use conversations::{save_conversation, stored_conversations};
 #[cfg(test)]
 pub(super) use migrations::migrate;
-pub use songs::{
-    pending_legacy_audio, record_agent_song_change, search_songs_page, song_storage_usage,
-};
+pub use songs::{pending_legacy_audio, search_songs_page, song_storage_usage};
 #[cfg(test)]
 pub(super) use users::seed_admin;
 pub use users::stored_users;

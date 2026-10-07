@@ -41,7 +41,6 @@ pub(super) fn persist_converted_audio(
                 "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
                 params![converted.title, converted.artist, converted.album, year, converted.genre, converted.flac, id],
             )?;
-            db::record_agent_song_change(&tx, id)?;
             tx.commit()?;
             Ok::<(), anyhow::Error>(())
         })();

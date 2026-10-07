@@ -1,7 +1,6 @@
 use super::metadata::parse_year;
 use crate::{
     auth::{active_user, is_admin, is_guest},
-    db,
     state::{AppState, database},
     views::layout,
     youtube::{self, YouTubeLinkError},
@@ -255,8 +254,6 @@ pub async fn update_song(
     if updated == 0 {
         return Ok(HttpResponse::NotFound().finish());
     }
-    db::record_agent_song_change(&tx, path.as_str())
-        .map_err(actix_web::error::ErrorInternalServerError)?;
     tx.commit()
         .map_err(actix_web::error::ErrorInternalServerError)?;
     Ok(HttpResponse::SeeOther()

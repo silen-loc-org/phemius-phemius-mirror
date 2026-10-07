@@ -3,26 +3,6 @@ use duckdb::{Connection, params};
 
 use super::{PendingAudio, SONG_PAGE_SIZE, Song, SongStorageUsage};
 
-/// Records that a song changed so the file-backed agent cache can catch up.
-/// Call this in the same transaction as the source-table mutation.
-pub fn record_agent_song_change(db: &Connection, song_id: &str) -> Result<()> {
-    db.execute(
-        "UPDATE agent_cache_revision SET revision = revision + 1 WHERE id = 1",
-        [],
-    )?;
-    let revision = db.query_row(
-        "SELECT revision FROM agent_cache_revision WHERE id = 1",
-        [],
-        |row| row.get::<_, i64>(0),
-    )?;
-    db.execute(
-        "INSERT INTO agent_song_changes (song_id,revision) VALUES (?,?)
-         ON CONFLICT (song_id) DO UPDATE SET revision = excluded.revision",
-        params![song_id, revision],
-    )?;
-    Ok(())
-}
-
 /// Returns logical byte totals for audio and track metadata across all songs.
 pub fn song_storage_usage(db: &Connection) -> Result<SongStorageUsage> {
     db.query_row(
