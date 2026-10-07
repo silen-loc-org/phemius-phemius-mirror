@@ -1,0 +1,137 @@
+.card {
+  overflow: hidden;
+  background: var(--color-base-100);
+  box-shadow: 0 16px 42px rgba(72, 68, 47, 0.1);
+}
+
+.card-title {
+  color: #314949;
+  font-size: 1.4rem;
+}
+
+.card::before {
+  display: block;
+  height: 0.35rem;
+  margin: -1.5rem -1.5rem 1.2rem;
+  background: linear-gradient(90deg, #6c995e 0 28%, #e2b84d 28% 52%, #438ea1 52% 78%, #cc795f 78%);
+  content: "";
+}
+
+.debug-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  background: var(--color-base-100);
+  box-shadow: var(--paper-shadow);
+}
+
+.debug-tabs {
+  margin: 0 0 1.25rem;
+}
+
+.agent-docs {
+  display: grid;
+  gap: 1rem;
+}
+
+.agent-doc-card .card-body {
+  align-items: stretch;
+  gap: 0.8rem;
+}
+
+.agent-doc-content h1,
+.agent-doc-content h2,
+.agent-doc-content h3 {
+  margin: 0;
+  color: #314949;
+}
+
+.agent-doc-content h1 {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.25;
+}
+
+.agent-doc-content h2 {
+  margin-top: 0.4rem;
+  font-size: 1.2rem;
+}
+
+.agent-doc-content h3 {
+  font-size: 1rem;
+}
+
+.agent-doc-content p,
+.agent-doc-content li,
+.agent-doc-content blockquote {
+  max-width: 78ch;
+  line-height: 1.65;
+}
+
+.agent-doc-content p {
+  margin: 0;
+}
+
+.agent-doc-content ol,
+.agent-doc-content ul {
+  margin: 0;
+  padding-left: 1.35rem;
+}
+
+.agent-doc-content li + li {
+  margin-top: 0.45rem;
+}
+
+.agent-doc-content blockquote {
+  margin: 0;
+  padding-left: 0.8rem;
+  border-left: 3px solid #c1d4cb;
+  color: var(--muted);
+}
+
+.agent-doc-content pre {
+  width: 100%;
+  max-width: 64rem;
+  margin: 0;
+  padding: 0.8rem;
+  overflow-x: auto;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-field);
+  background: #f6f2e8;
+  color: #40544e;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+}
+
+.agent-doc-content pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  white-space: pre;
+}
+
+.agent-doc-content .mermaid-diagram {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+}
+
+.agent-doc-content .mermaid-diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.agent-doc-content :not(pre) > code {
+  padding: 0.08rem 0.3rem;
+  border-radius: var(--radius-field);
+  background: #f0ebdf;
+  font-size: 0.9em;
+}
+
+.agent-doc-content a {
+  color: #476d5a;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+

@@ -1,0 +1,340 @@
+use super::*;
+use duckdb::{Connection, params};
+use uuid::Uuid;
+
+#[test]
+fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    db.execute(
+        "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+             VALUES (?,?,?,?,?,?,?,?,?,?)",
+        params![
+            "song-1",
+            "Blue in Green",
+            "Miles Davis",
+            "Kind of Blue",
+            1959_i16,
+            "Jazz",
+            vec![0x66_u8, 0x4c, 0x61, 0x43],
+            "user-1",
+            "2026-01-01",
+            "ready"
+        ],
+    )
+    .expect("insert test song");
+
+    let results = search_songs(&db, "miles").expect("search by artist");
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].title, "Blue in Green");
+    assert_eq!(search_songs(&db, "jazz").expect("search by genre").len(), 1);
+
+    let stored_audio: Vec<u8> = db
+        .query_row("SELECT audio FROM songs WHERE id = ?", ["song-1"], |row| {
+            row.get(0)
+        })
+        .expect("read stored FLAC bytes");
+    assert_eq!(stored_audio, [0x66, 0x4c, 0x61, 0x43]);
+    assert_eq!(search_songs(&db, "").expect("list songs").len(), 1);
+}
+
+#[test]
+fn conversations_persist_and_are_paged_per_user() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    let messages =
+        r#"[{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi there"}]"#;
+    for index in 0..=CONVERSATION_PAGE_SIZE {
+        save_conversation(
+            &db,
+            "user-1",
+            &format!("conversation-{index:02}"),
+            "test-model",
+            messages,
+        )
+        .expect("save conversation");
+    }
+    save_conversation(&db, "user-2", "another-user", "test-model", messages)
+        .expect("save another user's conversation");
+
+    let (first_page, has_more) =
+        stored_conversations(&db, "user-1", 1).expect("read first conversation page");
+    assert_eq!(first_page.len(), CONVERSATION_PAGE_SIZE);
+    assert!(has_more);
+    assert!(first_page.iter().all(|conversation| {
+        conversation.messages.contains("Hello")
+            && !conversation.created_at.is_empty()
+            && !conversation.updated_at.is_empty()
+    }));
+
+    let (second_page, has_more) =
+        stored_conversations(&db, "user-1", 2).expect("read second conversation page");
+    assert_eq!(second_page.len(), 1);
+    assert!(!has_more);
+    assert_eq!(
+        stored_conversations(&db, "user-2", 1)
+            .expect("read another user's page")
+            .0
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn conversations_cannot_be_overwritten_across_users() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    save_conversation(&db, "user-1", "shared-id", "test-model", "[]").expect("save owner");
+    assert!(
+        save_conversation(&db, "user-2", "shared-id", "test-model", "[]").is_err(),
+        "a second user must not overwrite the transcript"
+    );
+}
+
+#[test]
+fn recovery_queries_handle_blob_audio() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    db.execute_batch(
+            "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+             VALUES ('pending-with-audio','Title','Artist','',NULL,'',X'0102','user-1','2026-01-01','processing'),
+                    ('pending-empty','Title','Artist','',NULL,'',X'','user-1','2026-01-01','processing');",
+        )
+        .expect("insert pending songs");
+
+    let pending = pending_legacy_audio(&db).expect("load pending audio");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].0, "pending-with-audio");
+
+    db.execute(
+        "DELETE FROM songs WHERE status = 'processing' AND audio = X''",
+        [],
+    )
+    .expect("remove empty pending audio");
+    let remaining: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM songs WHERE status = 'processing'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count pending songs");
+    assert_eq!(remaining, 1);
+}
+
+#[test]
+fn lazy_database_defers_open_until_first_use_and_opens_only_once() {
+    let path = std::env::temp_dir().join(format!("phemius-lazy-{}.duckdb", Uuid::new_v4()));
+    let path = path.to_string_lossy().into_owned();
+    let lazy = LazyDatabase::new(path.clone(), false, None);
+
+    // Nothing is created before the first call: startup never blocks on DuckDB.
+    assert!(!std::path::Path::new(&path).exists());
+    lazy.open().expect("open on first use");
+    assert!(std::path::Path::new(&path).exists());
+
+    {
+        let db = lazy.connection().expect("shared connection");
+        db.execute(
+                "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+                 VALUES ('song-1','Title','Artist','',NULL,'',X'0102','user-1','2026-01-01','ready')",
+                [],
+            )
+            .expect("insert through the lazy connection");
+    }
+
+    // A later call reuses the same connection and still sees the data.
+    let db = lazy.connection().expect("reused connection");
+    let title: String = db
+        .query_row("SELECT title FROM songs WHERE id = 'song-1'", [], |row| {
+            row.get(0)
+        })
+        .expect("read row written earlier");
+    assert_eq!(title, "Title");
+    drop(db);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn lock_conflicts_are_recognized_in_duckdb_errors() {
+    assert!(is_lock_conflict(
+        "IO Error: Could not set lock on file \"phemius.duckdb\": Conflicting lock is held"
+    ));
+    assert!(is_lock_conflict("Conflicting lock is held in file"));
+    assert!(!is_lock_conflict(
+        "Catalog Error: Table with name users does not exist"
+    ));
+}
+
+#[test]
+fn reset_seed_creates_admin_with_hashed_password() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    seed_admin(&db, "admin").expect("seed admin");
+
+    let (username, hash) = db
+        .query_row("SELECT username,password_hash FROM users", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .expect("read seeded admin");
+    assert_eq!(username, "admin");
+    assert!(crate::auth::verify_password("admin", &hash));
+    assert!(!crate::auth::verify_password("wrong password", &hash));
+}
+
+#[test]
+fn invitation_tokens_are_valid_only_before_their_expiration() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    let now = chrono::Utc::now();
+    db.execute(
+        "INSERT INTO invites (token,created_at,expires_at) VALUES (?,?,?),(?,?,?)",
+        params![
+            "expired",
+            now.to_rfc3339(),
+            (now - chrono::Duration::seconds(1)).to_rfc3339(),
+            "active",
+            now.to_rfc3339(),
+            (now + chrono::Duration::days(1)).to_rfc3339(),
+        ],
+    )
+    .expect("insert test invitations");
+
+    let valid: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM invites WHERE expires_at::TIMESTAMPTZ > current_timestamp",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count valid invitations");
+    assert_eq!(valid, 1);
+}
+
+#[test]
+fn guest_accounts_and_sessions_expire_at_the_saved_deadline() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    let now = chrono::Utc::now();
+    db.execute(
+        "INSERT INTO users (id,username,password_hash,created_at,expires_at) VALUES
+             ('permanent','permanent-user','hash',? ,NULL),
+             ('active-guest','active-guest','hash',?,?),
+             ('expired-guest','expired-guest','hash',?,?)",
+        params![
+            now.to_rfc3339(),
+            now.to_rfc3339(),
+            (now + chrono::Duration::hours(1)).to_rfc3339(),
+            now.to_rfc3339(),
+            (now - chrono::Duration::seconds(1)).to_rfc3339(),
+        ],
+    )
+    .expect("insert permanent and temporary accounts");
+    db.execute(
+        "INSERT INTO guest_invites (token,user_id,created_at,expires_at) VALUES
+             ('active-token','active-guest',?,?),
+             ('expired-token','expired-guest',?,?)",
+        params![
+            now.to_rfc3339(),
+            (now + chrono::Duration::hours(1)).to_rfc3339(),
+            now.to_rfc3339(),
+            (now - chrono::Duration::seconds(1)).to_rfc3339(),
+        ],
+    )
+    .expect("insert guest sign-in tokens");
+
+    let usable: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM users WHERE expires_at IS NULL OR expires_at::TIMESTAMPTZ > current_timestamp",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count usable accounts");
+    assert_eq!(usable, 2);
+
+    let valid_guest_tokens: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM guest_invites JOIN users ON users.id = guest_invites.user_id WHERE guest_invites.expires_at::TIMESTAMPTZ > current_timestamp AND users.expires_at::TIMESTAMPTZ > current_timestamp",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count valid guest sign-in tokens");
+    assert_eq!(valid_guest_tokens, 1);
+}
+
+#[test]
+fn migration_adds_expiration_fields_to_existing_accounts_and_invites() {
+    let db = Connection::open_in_memory().expect("open legacy in-memory DuckDB");
+    db.execute_batch(
+        "CREATE TABLE users (
+                id VARCHAR PRIMARY KEY,
+                username VARCHAR UNIQUE NOT NULL,
+                email VARCHAR,
+                password_hash VARCHAR NOT NULL,
+                created_at VARCHAR NOT NULL
+            );
+            CREATE TABLE invites (token VARCHAR PRIMARY KEY, created_at VARCHAR NOT NULL);",
+    )
+    .expect("create legacy tables");
+
+    migrate(&db).expect("migrate legacy database");
+    for (table, column) in [("users", "expires_at"), ("invites", "expires_at")] {
+        let columns: i64 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
+                    params![table, column],
+                    |row| row.get(0),
+                )
+                .expect("look up migrated column");
+        assert_eq!(columns, 1, "{table}.{column} should be migrated");
+    }
+    let guest_invites: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'guest_invites'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("look up guest invites table");
+    assert_eq!(guest_invites, 1);
+}
+
+#[test]
+fn migration_converts_song_years_to_nullable_smallints() {
+    let db = Connection::open_in_memory().expect("open legacy in-memory DuckDB");
+    db.execute_batch(
+            "CREATE TABLE songs (
+                id VARCHAR PRIMARY KEY,
+                title VARCHAR NOT NULL,
+                artist VARCHAR NOT NULL,
+                album VARCHAR NOT NULL,
+                year VARCHAR NOT NULL,
+                genre VARCHAR NOT NULL,
+                filename VARCHAR NOT NULL,
+                audio BLOB NOT NULL,
+                uploaded_by VARCHAR NOT NULL,
+                uploaded_at VARCHAR NOT NULL
+            );
+            INSERT INTO songs VALUES
+                ('known','Known','Artist','','1959','Jazz','known.flac',X'01','user','2026-01-01'),
+                ('empty','Empty','Artist','','','Jazz','empty.flac',X'01','user','2026-01-01'),
+                ('invalid','Invalid','Artist','','unknown','Jazz','invalid.flac',X'01','user','2026-01-01');",
+        )
+        .expect("create a legacy songs table");
+
+    migrate(&db).expect("migrate legacy song years");
+
+    let year_type: String = db
+            .query_row(
+                "SELECT data_type FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'year'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read migrated year type");
+    assert_eq!(year_type, "SMALLINT");
+    let known_year: i16 = db
+        .query_row("SELECT year FROM songs WHERE id = 'known'", [], |row| {
+            row.get(0)
+        })
+        .expect("read converted year");
+    assert_eq!(known_year, 1959);
+    for id in ["empty", "invalid"] {
+        let year: Option<i16> = db
+            .query_row("SELECT year FROM songs WHERE id = ?", [id], |row| {
+                row.get(0)
+            })
+            .expect("read missing or invalid year");
+        assert_eq!(year, None, "{id} year should become unknown");
+    }
+}

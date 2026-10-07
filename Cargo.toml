@@ -1,6 +1,6 @@
 [package]
 name = "phemius"
-version = "0.2.2"
+version = "0.2.4"
 edition = "2024"
 
 [dependencies]
@@ -12,6 +12,7 @@ anyhow = "1"
 async-stream = "0.3"
 argon2 = "0.5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+csv = "1"
 duckdb = { version = "1.4", features = ["bundled"] }
 dotenvy = "0.15"
 env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
@@ -29,6 +30,8 @@ metaflac = "0.2.8"
 tokio = { version = "1", features = ["rt"] }
 uuid = { version = "1", features = ["v4"] }
 markdown = "1.0.0"
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+qrcode = { version = "0.14", features = ["svg"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -2 }

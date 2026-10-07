@@ -13,6 +13,9 @@ use actix_web::{
 use maud::{Markup, html};
 use serde::Deserialize;
 
+mod csv_import;
+pub use csv_import::csv_import;
+
 #[derive(Deserialize)]
 pub struct SearchQuery {
     pub q: Option<String>,
@@ -52,6 +55,31 @@ pub async fn library(
             input class="input join-item" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
             button class="btn btn-outline join-item" type="submit" { "Search" }
         }
+        section class="card card-border csv-import-card" aria-labelledby="csv-import-title" {
+            div class="card-body gap-3" {
+                div {
+                    h2 class="card-title" id="csv-import-title" { "Import songs from CSV" }
+                    p class="opacity-70" { "Choose a CSV file and preview the detected columns. Extra columns are ignored." }
+                }
+                @if !state.inference.configured() {
+                    div class="alert alert-warning" role="status" { "CSV column matching requires inference to be configured." }
+                }
+                form id="csv-import-form" hx-post="/songs/import" hx-target="#csv-import-preview" hx-swap="innerHTML" hx-encoding="multipart/form-data" hx-indicator="#csv-preview-loading" {
+                    div class="field" {
+                        label class="label" for="csv-file" { "CSV file" }
+                        input class="file-input file-input-sm" id="csv-file" type="file" name="csv_file" accept=".csv,text/csv" required;
+                        p class="field-hint" { "Supports headered or headerless CSV files up to 5 MB." }
+                    }
+                    div class="form-actions" {
+                        button class="btn btn-primary btn-sm" type="submit" disabled[!state.inference.configured()] {
+                        span class="loading loading-spinner loading-xs htmx-indicator" id="csv-preview-loading" aria-hidden="true" {}
+                            "Preview columns"
+                        }
+                    }
+                    div id="csv-import-preview" aria-live="polite" {}
+                }
+            }
+        }
         div id="library-results" aria-live="polite" {
             (library_results(&songs, &query))
         }
@@ -59,7 +87,6 @@ pub async fn library(
     Ok(layout("Your music library", body, true))
 }
 
-/// The htmx fragment backing the library's live search box.
 pub async fn library_search(
     state: Data<AppState>,
     identity: Option<Identity>,

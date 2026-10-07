@@ -1,0 +1,146 @@
+@media (max-width: 620px) {
+  .header-inner,
+  .page-shell {
+    width: min(100% - 1.5rem, 76rem);
+  }
+
+  .song-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .header-inner {
+    min-height: 4rem;
+    gap: 0.9rem;
+  }
+
+  .brand {
+    gap: 0.4rem;
+    font-size: 1.05rem;
+  }
+
+  .brand-mark {
+    width: 1.7rem;
+    height: 1.7rem;
+  }
+
+  .brand-edition {
+    display: none;
+  }
+
+  .primary-nav {
+    height: 4rem;
+    flex: 1;
+    justify-content: flex-end;
+    overflow-x: auto;
+  }
+
+  .primary-nav-links {
+    height: 4rem;
+    gap: 0;
+  }
+
+  .primary-nav-links > li > a:not(.btn) {
+    font-size: 0.72rem;
+    padding-inline: clamp(0.2rem, 1.2vw, 0.45rem);
+  }
+
+  .page-shell {
+    min-height: calc(100vh - 4rem);
+    padding-top: 2rem;
+  }
+
+  .page-shell:has(.chat-page, .sql-page) {
+    height: calc(100vh - 4rem);
+    height: calc(100dvh - 4rem);
+    min-height: 0;
+    padding: 0;
+  }
+
+  .page-head {
+    align-items: center;
+  }
+
+  .task {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .task-side {
+    grid-row-start: 2;
+    width: 100%;
+  }
+
+  .task-side audio {
+    width: 100%;
+  }
+
+  .guest-landing {
+    min-height: min(64vh, 620px);
+    padding-right: 1rem;
+    padding-left: 1rem;
+  }
+
+  .guest-landing::before {
+    top: 5%;
+    left: 3%;
+  }
+
+  .guest-landing::after {
+    right: 3%;
+    bottom: 4%;
+  }
+
+  .chat-page {
+    padding: 0.55rem 0.75rem calc(0.8rem + env(safe-area-inset-bottom));
+  }
+
+  .chat-space {
+    gap: 1.3rem;
+    padding: 0.8rem 0 1.1rem;
+  }
+
+  .sql-space {
+    gap: 1rem;
+    padding: 0.8rem 0 1.1rem;
+  }
+
+  .chat-composer {
+    padding-left: 0.8rem;
+    border-radius: 0.95rem;
+  }
+
+  .chat-message-user .chat-message-content {
+    max-width: 90%;
+  }
+
+  .chat-assistant-mark {
+    width: 1.8rem;
+    height: 1.8rem;
+  }
+
+  .sql-composer .textarea {
+    min-height: 6rem;
+    font-size: 0.76rem;
+  }
+
+  .sql-composer .btn {
+    padding-inline: 0.65rem;
+  }
+
+  .sql-table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

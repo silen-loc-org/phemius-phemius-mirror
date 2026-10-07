@@ -1,0 +1,177 @@
+.sql-space {
+  display: flex;
+  width: min(100%, 56rem);
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-self: center;
+  gap: 1.25rem;
+  padding: 1.5rem 0 1.1rem;
+  overflow: auto;
+  scrollbar-color: rgba(92, 119, 103, 0.3) transparent;
+  scrollbar-width: thin;
+}
+
+.sql-empty {
+  display: flex;
+  width: min(100%, 38rem);
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  padding: 2rem 1rem 3rem;
+  text-align: center;
+}
+
+.sql-empty .chat-empty-mark {
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-bottom: 1.25rem;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+}
+
+.sql-empty h1,
+.sql-result-head h1 {
+  margin: 0;
+  color: #304849;
+  font-size: clamp(1.8rem, 4vw, 2.35rem);
+  line-height: 1.2;
+}
+
+.sql-empty > p:last-child {
+  max-width: 34rem;
+  margin: 0.85rem 0 0;
+  color: #718078;
+  font-size: 0.92rem;
+  line-height: 1.65;
+}
+
+.sql-composer fieldset {
+  align-items: flex-end;
+}
+
+.sql-composer .textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 7rem;
+  max-height: 32vh;
+  flex: 1;
+  padding: 0.55rem 0.35rem;
+  resize: vertical;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.sql-composer .textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.sql-composer .btn {
+  margin-bottom: 0.1rem;
+}
+
+.sql-note {
+  margin: 0.4rem 0 0;
+  color: var(--faint);
+  font-size: 0.66rem;
+  text-align: center;
+}
+
+.sql-output {
+  width: 100%;
+  padding-bottom: 0.25rem;
+}
+
+.sql-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.8rem;
+}
+
+.sql-result-kicker {
+  margin: 0 0 0.25rem;
+  color: #6a8965;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+
+.sql-result-head .badge {
+  flex: 0 0 auto;
+}
+
+.sql-query-details {
+  margin-bottom: 0.8rem;
+  color: var(--muted);
+  font-size: 0.77rem;
+}
+
+.sql-query-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.sql-query {
+  max-width: 100%;
+  margin: 0.45rem 0 0;
+  padding: 0.7rem 0.85rem;
+  overflow-x: auto;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-field);
+  background: #f6f2e8;
+  color: #40544e;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.76rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sql-table-wrap {
+  max-height: 100%;
+}
+
+.sql-table {
+  min-width: 0;
+  width: 100%;
+  font-size: 0.82rem;
+}
+
+.sql-table th {
+  color: #40544e;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.sql-table td {
+  max-width: 30rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.sql-no-rows,
+.sql-result-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.sql-result-note {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.7rem 0 0;
+}
+

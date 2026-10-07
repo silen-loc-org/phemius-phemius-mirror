@@ -1,0 +1,155 @@
+.debug-notice {
+  margin: 0 0 1rem;
+}
+
+.invite-page {
+  display: grid;
+  max-width: 54rem;
+  margin-inline: auto;
+  gap: 1rem;
+}
+
+.invite-card {
+  width: 100%;
+  box-shadow: var(--paper-shadow);
+}
+
+.field-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.guest-qr-card {
+  width: min(100%, 30rem);
+  margin-inline: auto;
+  box-shadow: var(--paper-shadow);
+}
+
+.guest-qr-card .card-body {
+  align-items: center;
+  text-align: center;
+}
+
+.guest-qr-card .card-title {
+  margin: 0;
+}
+
+.guest-qr {
+  width: min(100%, 18rem);
+  padding: 0.8rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  background: white;
+}
+
+.guest-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.guest-details {
+  display: grid;
+  width: 100%;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-box);
+  background: var(--color-base-200);
+  text-align: left;
+}
+
+.guest-details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.guest-details dt {
+  color: var(--muted);
+}
+
+.guest-details dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+.guest-name {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.guest-link-details {
+  width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.guest-link {
+  margin: 0.5rem 0 0;
+  font-size: 0.82rem;
+}
+
+.invite-users-button {
+  margin: 1rem 0;
+}
+
+.user-table {
+  min-width: 68rem;
+}
+
+.debug-table {
+  min-width: 40rem;
+}
+
+.user-name {
+  color: var(--color-base-content);
+  font-weight: 700;
+}
+
+.user-expiry {
+  max-width: 15rem;
+  white-space: normal;
+}
+
+.user-password-form {
+  display: flex;
+  min-width: 18rem;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.user-password-form .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.debug-id {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.72rem !important;
+}
+
+.debug-json {
+  max-width: min(42rem, 65vw);
+  max-height: 24rem;
+  margin: 0.65rem 0 0;
+  padding: 0.8rem;
+  overflow: auto;
+  border: 1px solid #d8cfbc;
+  border-radius: var(--radius-box);
+  background: #f6f2e8;
+  color: #40544e;
+  font-size: 0.72rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.debug-loading,
+.debug-empty {
+  color: var(--muted);
+  text-align: center;
+}
+

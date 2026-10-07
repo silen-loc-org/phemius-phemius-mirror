@@ -1,26 +1,19 @@
+use super::metadata::parse_year;
 use crate::{
-    audio::{self, TrackMetadata},
     auth::active_user,
-    db,
     state::{AppState, database},
     views::layout,
     youtube::{self, YouTubeLinkError},
 };
 use actix_identity::Identity;
-use actix_multipart::Multipart;
 use actix_web::{
-    Error, HttpRequest, HttpResponse,
+    Error, HttpResponse,
     http::header,
     web::{self, Data},
 };
 use duckdb::params;
-use futures_util::TryStreamExt;
 use maud::html;
 use serde::Deserialize;
-use uuid::Uuid;
-
-/// Largest audio upload accepted, guarding both memory and request size.
-pub const MAX_AUDIO_SIZE: usize = 100 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct EditSongForm {
@@ -30,7 +23,6 @@ pub struct EditSongForm {
     year: String,
     genre: String,
 }
-
 #[derive(Deserialize)]
 pub struct YouTubeMetadataRequest {
     url: String,
@@ -155,7 +147,7 @@ pub async fn edit_song_page(
     let song = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
-            "SELECT title,artist,album,year,genre FROM songs WHERE id = ? AND status = 'ready'",
+            "SELECT title,artist,album,COALESCE(CAST(year AS VARCHAR), ''),genre FROM songs WHERE id = ? AND status = 'ready'",
             [path.as_str()],
             |row| {
                 Ok((
@@ -221,6 +213,11 @@ pub async fn update_song(
     if form.title.trim().is_empty() || form.artist.trim().is_empty() {
         return Ok(HttpResponse::BadRequest().body("Provide a title and artist."));
     }
+    let Ok(year) = parse_year(&form.year) else {
+        return Ok(
+            HttpResponse::BadRequest().body("Year must be a number between -32768 and 32767.")
+        );
+    };
     let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
     let updated = db
         .execute(
@@ -229,7 +226,7 @@ pub async fn update_song(
                 form.title.trim(),
                 form.artist.trim(),
                 form.album.trim(),
-                form.year.trim(),
+                year,
                 form.genre.trim(),
                 path.as_str()
             ],
@@ -241,247 +238,4 @@ pub async fn update_song(
     Ok(HttpResponse::SeeOther()
         .insert_header((header::LOCATION, "/library"))
         .finish())
-}
-
-/// Stores an uploaded song, converting any audio on a background thread.
-///
-/// The row is inserted as `processing` first so the song is never visible
-/// without audio; the conversion later fills in the FLAC and flips the status.
-pub async fn upload_song(
-    mut multipart: Multipart,
-    state: Data<AppState>,
-    identity: Option<Identity>,
-) -> Result<HttpResponse, Error> {
-    let Some(user_id) = active_user(&state, identity.as_ref())? else {
-        return Ok(HttpResponse::SeeOther()
-            .insert_header((header::LOCATION, "/auth/login"))
-            .finish());
-    };
-    let mut title = String::new();
-    let mut artist = String::new();
-    let mut album = String::new();
-    let mut year = String::new();
-    let mut genre = String::new();
-    let mut audio = Vec::new();
-    while let Some(mut field) = multipart.try_next().await? {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "audio" {
-            while let Some(chunk) = field.try_next().await? {
-                if audio.len() + chunk.len() > MAX_AUDIO_SIZE {
-                    return Ok(HttpResponse::PayloadTooLarge()
-                        .body("Audio files must be 100 MB or smaller."));
-                }
-                audio.extend_from_slice(&chunk);
-            }
-        } else {
-            let mut value = Vec::new();
-            while let Some(chunk) = field.try_next().await? {
-                value.extend_from_slice(&chunk);
-            }
-            let value = String::from_utf8_lossy(&value).trim().to_string();
-            match name.as_str() {
-                "title" => title = value,
-                "artist" => artist = value,
-                "album" => album = value,
-                "year" => year = value,
-                "genre" => genre = value,
-                _ => {}
-            }
-        }
-    }
-    if title.trim().is_empty() || artist.trim().is_empty() {
-        return Ok(HttpResponse::BadRequest().body("Provide a title and artist."));
-    }
-    let id = Uuid::new_v4().to_string();
-    let metadata = TrackMetadata {
-        title,
-        artist,
-        album,
-        year,
-        genre,
-    };
-    let status = if audio.is_empty() {
-        "ready"
-    } else {
-        "processing"
-    };
-    {
-        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db.execute(
-            "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?,?,X'',?,?,?)",
-            params![id, metadata.title.trim(), metadata.artist.trim(), metadata.album, metadata.year, metadata.genre, user_id, chrono::Utc::now().to_rfc3339(), status],
-        ).map_err(actix_web::error::ErrorInternalServerError)?;
-    }
-    if !audio.is_empty() {
-        let state_for_job = state.clone();
-        let song_id = id.clone();
-        tokio::task::spawn_blocking(move || {
-            persist_converted_audio(&state_for_job, &song_id, &audio, metadata);
-        });
-    }
-    Ok(HttpResponse::SeeOther()
-        .insert_header((header::LOCATION, "/"))
-        .finish())
-}
-
-/// Converts a song's audio to FLAC and marks the row ready.
-///
-/// The row is deleted if the conversion fails or the result cannot be stored,
-/// so a broken upload never leaves a half-populated song behind.
-pub fn persist_converted_audio(state: &AppState, id: &str, source: &[u8], metadata: TrackMetadata) {
-    let Ok(converted) = audio::convert_to_flac(source, metadata) else {
-        if let Ok(db) = state.db.connection() {
-            let _ = db.execute("DELETE FROM songs WHERE id = ?", [id]);
-        }
-        log::warn!("Failed to decode or encode uploaded audio for song {id}");
-        return;
-    };
-    if let Ok(db) = state.db.connection()
-        && let Err(error) = db.execute(
-            "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
-            params![converted.title, converted.artist, converted.album, converted.year, converted.genre, converted.flac, id],
-        )
-    {
-        log::error!("Could not save FLAC for song {id}: {error}");
-        let _ = db.execute("DELETE FROM songs WHERE id = ?", [id]);
-    }
-}
-
-/// Resumes conversions interrupted by a restart.
-///
-/// Runs once, on the first request that finds the database available. Rows left
-/// mid-conversion with no audio are dropped, and the rest are re-queued.
-pub fn queue_legacy_transcodes(state: &Data<AppState>) {
-    let pending = match state.db.connection() {
-        Ok(db) => match db::pending_legacy_audio(&db) {
-            Ok(pending) => pending,
-            Err(error) => {
-                log::error!("Could not resume pending audio conversions: {error}");
-                return;
-            }
-        },
-        Err(error) => {
-            log::error!("Could not open the database to resume audio conversions: {error}");
-            return;
-        }
-    };
-    if let Ok(db) = state.db.connection()
-        && let Err(error) = db.execute(
-            "DELETE FROM songs WHERE status = 'processing' AND audio = X''",
-            [],
-        )
-    {
-        log::error!("Could not remove interrupted empty audio jobs: {error}");
-    }
-    for (id, title, artist, album, year, genre, audio) in pending {
-        let state = state.clone();
-        let metadata = TrackMetadata {
-            title,
-            artist,
-            album,
-            year,
-            genre,
-        };
-        tokio::task::spawn_blocking(move || {
-            persist_converted_audio(&state, &id, &audio, metadata);
-        });
-    }
-}
-
-pub async fn play_song(
-    path: web::Path<String>,
-    state: Data<AppState>,
-    identity: Option<Identity>,
-    req: HttpRequest,
-) -> Result<HttpResponse, Error> {
-    if active_user(&state, identity.as_ref())?.is_none() {
-        return Ok(HttpResponse::Unauthorized().finish());
-    }
-    let audio = {
-        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db.query_row(
-            "SELECT audio FROM songs WHERE id = ? AND status = 'ready'",
-            [path.as_str()],
-            |row| row.get::<_, Vec<u8>>(0),
-        )
-        .ok()
-    };
-    match audio {
-        Some(bytes) => {
-            if let Some(range) = req
-                .headers()
-                .get(header::RANGE)
-                .and_then(|value| value.to_str().ok())
-            {
-                if let Some((start, end)) = parse_byte_range(range, bytes.len()) {
-                    let partial = bytes[start..=end].to_vec();
-                    return Ok(HttpResponse::PartialContent()
-                        .insert_header((header::CONTENT_TYPE, "audio/flac"))
-                        .insert_header((header::ACCEPT_RANGES, "bytes"))
-                        .insert_header((
-                            header::CONTENT_RANGE,
-                            format!("bytes {start}-{end}/{}", bytes.len()),
-                        ))
-                        .insert_header((header::CONTENT_LENGTH, partial.len()))
-                        .body(partial));
-                }
-                return Ok(HttpResponse::RangeNotSatisfiable()
-                    .insert_header((header::CONTENT_RANGE, format!("bytes */{}", bytes.len())))
-                    .finish());
-            }
-            Ok(HttpResponse::Ok()
-                .insert_header((header::CONTENT_TYPE, "audio/flac"))
-                .insert_header((header::ACCEPT_RANGES, "bytes"))
-                .body(bytes))
-        }
-        None => Ok(HttpResponse::NotFound().finish()),
-    }
-}
-
-/// Parses a single-range `Range` header into inclusive byte offsets.
-///
-/// Only `bytes=` ranges are supported; anything else (including multi-range
-/// requests) yields `None` so the caller can answer 416.
-fn parse_byte_range(range: &str, length: usize) -> Option<(usize, usize)> {
-    let range = range.strip_prefix("bytes=")?;
-    if range.contains(',') || length == 0 {
-        return None;
-    }
-    let (start, end) = range.split_once('-')?;
-    if start.is_empty() {
-        let suffix = end.parse::<usize>().ok()?.min(length);
-        if suffix == 0 {
-            return None;
-        }
-        return Some((length - suffix, length - 1));
-    }
-    let start = start.parse::<usize>().ok()?;
-    let end = if end.is_empty() {
-        length - 1
-    } else {
-        end.parse::<usize>().ok()?.min(length - 1)
-    };
-    (start < length && end >= start).then_some((start, end))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ranges_support_both_explicit_and_suffix_forms() {
-        assert_eq!(parse_byte_range("bytes=2-5", 10), Some((2, 5)));
-        assert_eq!(parse_byte_range("bytes=7-", 10), Some((7, 9)));
-        assert_eq!(parse_byte_range("bytes=-3", 10), Some((7, 9)));
-        assert_eq!(parse_byte_range("bytes=12-", 10), None);
-    }
-
-    #[test]
-    fn malformed_or_multi_ranges_are_rejected() {
-        assert_eq!(parse_byte_range("items=0-1", 10), None);
-        assert_eq!(parse_byte_range("bytes=0-1,4-5", 10), None);
-        assert_eq!(parse_byte_range("bytes=5-2", 10), None);
-        assert_eq!(parse_byte_range("bytes=-0", 10), None);
-        assert_eq!(parse_byte_range("bytes=0-9", 0), None);
-    }
 }

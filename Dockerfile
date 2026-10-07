@@ -18,6 +18,7 @@ ENV RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY static ./static
+COPY docs ./docs
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/app/target,sharing=locked \

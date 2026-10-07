@@ -1,0 +1,86 @@
+use anyhow::Result;
+use duckdb::Connection;
+
+pub fn migrate(connection: &Connection) -> Result<()> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS users (
+            id VARCHAR PRIMARY KEY,
+            username VARCHAR UNIQUE NOT NULL,
+            email VARCHAR,
+            password_hash VARCHAR NOT NULL,
+            created_at VARCHAR NOT NULL,
+            expires_at VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS invites (
+            token VARCHAR PRIMARY KEY,
+            created_at VARCHAR NOT NULL,
+            expires_at VARCHAR
+        );
+        CREATE TABLE IF NOT EXISTS guest_invites (
+            token VARCHAR PRIMARY KEY,
+            user_id VARCHAR NOT NULL,
+            created_at VARCHAR NOT NULL,
+            expires_at VARCHAR NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_conversations (
+            id VARCHAR PRIMARY KEY,
+            user_id VARCHAR NOT NULL,
+            model VARCHAR NOT NULL,
+            messages VARCHAR NOT NULL,
+            created_at VARCHAR NOT NULL,
+            updated_at VARCHAR NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS songs (
+            id VARCHAR PRIMARY KEY,
+            title VARCHAR NOT NULL,
+            artist VARCHAR NOT NULL,
+            album VARCHAR NOT NULL,
+            year SMALLINT,
+            genre VARCHAR NOT NULL,
+            filename VARCHAR NOT NULL,
+            audio BLOB NOT NULL,
+            uploaded_by VARCHAR NOT NULL,
+            uploaded_at VARCHAR NOT NULL,
+            status VARCHAR NOT NULL DEFAULT 'ready'
+        );",
+    )?;
+    // Existing databases have invites without an expiration timestamp. They
+    // are treated as expired, while newly generated invitations get a deadline.
+    let _ = connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", []);
+    // Permanent accounts have no expiry; guest accounts receive one at creation.
+    let _ = connection.execute("ALTER TABLE users ADD COLUMN expires_at VARCHAR", []);
+    let legacy_mp3_rows = connection
+        .query_row(
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'mime_type'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?
+        > 0;
+    // Upgrade databases created before asynchronous FLAC ingest.
+    let _ = connection.execute(
+        "ALTER TABLE songs ADD COLUMN status VARCHAR DEFAULT 'ready'",
+        [],
+    );
+    if legacy_mp3_rows {
+        connection.execute("UPDATE songs SET status = 'processing'", [])?;
+    }
+    let _ = connection.execute("ALTER TABLE songs DROP COLUMN mime_type", []);
+    let _ = connection.execute("ALTER TABLE songs DROP COLUMN filename", []);
+    let year_type: String = connection.query_row(
+        "SELECT data_type FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'year'",
+        [],
+        |row| row.get(0),
+    )?;
+    if year_type != "SMALLINT" {
+        // Older databases stored years as text, including empty or malformed
+        // values. Convert valid years and treat the rest as unknown (NULL).
+        connection.execute_batch(
+            "ALTER TABLE songs ALTER COLUMN year DROP NOT NULL;
+             ALTER TABLE songs ALTER COLUMN year TYPE SMALLINT
+                 USING TRY_CAST(NULLIF(TRIM(year), '') AS SMALLINT);",
+        )?;
+    }
+    connection
+        .execute_batch("CREATE INDEX IF NOT EXISTS songs_search_idx ON songs (artist, title);")?;
+    Ok(())
+}

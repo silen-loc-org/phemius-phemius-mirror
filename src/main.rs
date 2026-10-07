@@ -18,9 +18,11 @@ mod auth;
 mod chat;
 mod config;
 mod db;
+mod docs;
 mod genre;
 mod library;
 mod songs;
+mod sql;
 mod state;
 mod views;
 mod youtube;
@@ -95,6 +97,9 @@ async fn main() -> std::io::Result<()> {
             .route("/assets/{file}", web::get().to(assets::static_asset))
             .route("/", web::get().to(home))
             .route("/chat", web::post().to(chat::chat))
+            .route("/docs", web::get().to(docs::page))
+            .route("/sql", web::get().to(sql::page))
+            .route("/sql", web::post().to(sql::query))
             .route("/library", web::get().to(library::library))
             .route("/debug", web::get().to(chat::debug_page))
             .route(
@@ -110,6 +115,7 @@ async fn main() -> std::io::Result<()> {
                 web::post().to(auth::remove_user),
             )
             .route("/songs/search", web::get().to(library::library_search))
+            .route("/songs/import", web::post().to(library::csv_import))
             .route("/songs/suggest-genre", web::post().to(genre::suggest_genre))
             .route(
                 "/songs/youtube-metadata",
@@ -126,6 +132,9 @@ async fn main() -> std::io::Result<()> {
             .route("/auth/signup", web::post().to(auth::signup))
             .route("/auth/invites", web::get().to(auth::invite_page))
             .route("/auth/invites", web::post().to(auth::create_invite))
+            .route("/auth/guests", web::post().to(auth::create_guest_invite))
+            .route("/auth/guest", web::get().to(auth::guest_login_page))
+            .route("/auth/guest/claim", web::post().to(auth::guest_claim))
             .route("/auth/logout", web::post().to(auth::logout))
     })
     .bind(("0.0.0.0", port))?

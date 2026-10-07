@@ -104,7 +104,13 @@ impl std::fmt::Display for ToolCall {
 pub fn system_prompt() -> String {
     format!(
         "You are the music assistant for a private library. You may read the \
-         library's music database with tools. To use a tool, reply with a \
+         library's music database with tools. Choose tools based on the \
+         question: use a database tool only when the user asks about this \
+         library's contents or when the answer depends on its data. Do not use \
+         tools for greetings, general-knowledge questions, opinions, or creative \
+         tasks that do not depend on the library; answer those directly. Never \
+         guess library-specific facts. Use schema discovery only if you need \
+         schema details not already given below. To use a tool, reply with a \
          single JSON object and nothing else; the result comes back as the \
          next message. When you know the answer, reply in Markdown and stop \
          calling tools. Use headings and lists when they make an answer easier \
@@ -160,5 +166,14 @@ mod tests {
         assert!(ToolCall::parse("Your library holds 42 jazz albums.").is_none());
         assert!(ToolCall::parse(r#"{"tool": "read_files"}"#).is_none());
         assert!(ToolCall::parse("").is_none());
+    }
+
+    #[test]
+    fn system_prompt_makes_database_use_conditional_on_the_question() {
+        let prompt = system_prompt();
+
+        assert!(prompt.contains("use a database tool only when the user asks about this"));
+        assert!(prompt.contains("Do not use tools for greetings, general-knowledge questions"));
+        assert!(prompt.contains("Never guess library-specific facts."));
     }
 }

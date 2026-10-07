@@ -44,6 +44,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                                 @if logged_in {
                                     li { a href="/" { "Chat" } }
                                     li { a href="/library" { "Library" } }
+                                    li { a href="/docs" { "Docs" } }
                                     li { a class="nav-add" href="/songs/new" { "+ Add music" } }
                                     li { a href="/debug" { "Debug" } }
                                     li {

@@ -1,0 +1,113 @@
+.page-head {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 1.4rem;
+  padding: 0 0 1.15rem;
+  border-bottom: 1px solid #cfc4aa;
+}
+
+.page-head::after {
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  width: 4rem;
+  height: 3px;
+  background: #6c9a5e;
+  content: "";
+}
+
+.page-title h1 {
+  margin: 0;
+  color: #2f4545;
+  font-size: clamp(1.85rem, 4vw, 2.45rem);
+  line-height: 1.2;
+}
+
+.page-meta {
+  display: flex;
+  margin: 0.4rem 0 0;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.eyebrow {
+  margin: 0 0 0.55rem;
+  color: #608756;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.page-head .eyebrow {
+  margin-bottom: 0.4rem;
+}
+
+.task-list {
+  overflow: hidden;
+  border: 1px solid var(--color-base-300);
+  border-radius: var(--radius-box);
+  background: var(--color-base-100);
+  box-shadow: var(--paper-shadow);
+}
+
+.task {
+  transition: background 150ms ease;
+}
+
+.task:hover {
+  background: color-mix(in oklab, var(--color-base-200) 65%, transparent);
+}
+
+.task-body {
+  min-width: 0;
+}
+
+.task-title {
+  margin: 0;
+  color: #33494a;
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+
+.task-note {
+  margin: 0.3rem 0 0;
+  color: #727b70;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.task-side {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.task-side audio {
+  width: min(100%, 18rem);
+  height: 2.45rem;
+  accent-color: var(--color-primary);
+}
+
+.card.empty-state {
+  text-align: center;
+  box-shadow: none;
+}
+
+.empty-state .card-body {
+  align-items: center;
+}
+
+.empty-state h2 {
+  margin: 0;
+}
+
+.empty-state p {
+  margin: 0;
+}
+

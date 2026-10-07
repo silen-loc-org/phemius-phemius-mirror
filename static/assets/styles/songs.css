@@ -1,0 +1,101 @@
+.song-form-card {
+  width: min(100%, 44rem);
+}
+
+.song-form-card::before {
+  margin: -1.25rem -1.25rem 0.8rem;
+}
+
+.song-form-card .card-body {
+  gap: 0.7rem;
+  padding: 1.25rem;
+}
+
+.song-form-card .stack-form {
+  max-width: none;
+  gap: 0.7rem;
+}
+
+.song-form-section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.song-form-section + .song-form-section {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+
+.song-form-section-title {
+  margin: 0;
+  color: #65736e;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.song-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 0.85rem;
+}
+
+.song-form-card .field {
+  gap: 0.25rem;
+}
+
+.song-form-audio {
+  grid-column: 1 / -1;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.genre-entry {
+  width: 100%;
+}
+
+.genre-entry .input {
+  min-width: 0;
+  flex: 1;
+  width: auto;
+}
+
+.genre-entry .btn {
+  flex: none;
+}
+
+.genre-status {
+  margin: 0.1rem 0 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.genre-status .loading {
+  margin-inline-end: 0.3rem;
+  vertical-align: middle;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+}
+
