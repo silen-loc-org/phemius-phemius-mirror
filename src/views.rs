@@ -29,7 +29,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                 link rel="stylesheet" href=(format!("/assets/daisyui.css?v={APP_VERSION}"));
                 link rel="stylesheet" href=(format!("/assets/app.css?v={APP_VERSION}"));
                 script src=(format!("/assets/h.js?v={APP_VERSION}")) defer {};
-                script src=(format!("/assets/chat.js?v={APP_VERSION}")) defer {};
+                script src=(format!("/assets/hx-sse.js?v={APP_VERSION}")) defer {};
                 script src=(format!("/assets/youtube.js?v={APP_VERSION}")) defer {};
             }
             body {
@@ -40,17 +40,21 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                             span { "Phemius" }
                         }
                         nav class="primary-nav" aria-label="Primary" {
-                        @if logged_in {
-                            a class="nav-link" href="/" { "Chat" }
-                            a class="nav-link" href="/library" { "Library" }
-                            a class="nav-link nav-add" href="/songs/new" { "+ Add music" }
-                        } @else {
-                            a class="nav-link" href="/auth/login" { "Log in" }
-                        }
-                        }
-                        @if logged_in {
-                            form class="account" method="post" action="/auth/logout" { button class="btn btn-ghost btn-sm" type="submit" { "Log out" } }
-                            a class="nav-link nav-debug" href="/debug" { "Debug" }
+                            ul class="menu menu-horizontal primary-nav-links" {
+                                @if logged_in {
+                                    li { a href="/" { "Chat" } }
+                                    li { a href="/library" { "Library" } }
+                                    li { a class="nav-add" href="/songs/new" { "+ Add music" } }
+                                    li { a href="/debug" { "Debug" } }
+                                    li {
+                                        form class="account" method="post" action="/auth/logout" {
+                                            button class="btn btn-ghost btn-sm" type="submit" { "Log out" }
+                                        }
+                                    }
+                                } @else {
+                                    li { a href="/auth/login" { "Log in" } }
+                                }
+                            }
                         }
                     }
                 }

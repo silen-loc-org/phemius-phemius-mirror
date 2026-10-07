@@ -1,6 +1,6 @@
 [package]
 name = "phemius"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 
 [dependencies]
@@ -28,6 +28,7 @@ flacenc = "0.5.1"
 metaflac = "0.2.8"
 tokio = { version = "1", features = ["rt"] }
 uuid = { version = "1", features = ["v4"] }
+markdown = "1.0.0"
 
 [lints.clippy]
 all = { level = "warn", priority = -2 }

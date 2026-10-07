@@ -6,9 +6,11 @@ use crate::{
 use actix_identity::Identity;
 use actix_web::{
     Error, HttpResponse,
+    http::StatusCode,
     web::{self, Data},
 };
 use anyhow::{Result, anyhow};
+use maud::{Markup, html};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -40,19 +42,38 @@ const CONFIDENCE_THRESHOLD: f64 = 0.7;
 pub async fn suggest_genre(
     state: Data<AppState>,
     identity: Option<Identity>,
-    request: web::Json<GenreSuggestionRequest>,
+    request: web::Either<web::Json<GenreSuggestionRequest>, web::Form<GenreSuggestionRequest>>,
 ) -> Result<HttpResponse, Error> {
+    let (song, htmx) = match request {
+        web::Either::Left(request) => (request.into_inner(), false),
+        web::Either::Right(request) => (request.into_inner(), true),
+    };
     if active_user(&state, identity.as_ref())?.is_none() {
-        return Ok(HttpResponse::Unauthorized().finish());
+        return Ok(genre_error_response(
+            StatusCode::UNAUTHORIZED,
+            "Please sign in before requesting a genre suggestion.",
+            htmx,
+        ));
     }
     if !state.inference.configured() {
-        return Ok(HttpResponse::ServiceUnavailable().json(serde_json::json!({
-            "error": "Genre suggestions are not configured."
-        })));
+        return Ok(genre_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Genre suggestions are not configured.",
+            htmx,
+        ));
     }
 
-    let song = request.into_inner();
-    let genres = library_genres(&state)?;
+    let genres = match library_genres(&state) {
+        Ok(genres) => genres,
+        Err(error) => {
+            log::warn!("Could not load genres for suggestion: {error}");
+            return Ok(genre_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The library genres could not be loaded. Please try again.",
+                htmx,
+            ));
+        }
+    };
 
     let primary =
         request_genre_decision(&state.inference, CLASSIFIER_MODEL, &song, &genres, true).await;
@@ -66,9 +87,19 @@ pub async fn suggest_genre(
         genre
     } else {
         let decision =
-            request_genre_decision(&state.inference, FALLBACK_MODEL, &song, &genres, false)
+            match request_genre_decision(&state.inference, FALLBACK_MODEL, &song, &genres, false)
                 .await
-                .map_err(actix_web::error::ErrorBadGateway)?;
+            {
+                Ok(decision) => decision,
+                Err(error) => {
+                    log::warn!("Genre suggestion failed: {error:#}");
+                    return Ok(genre_error_response(
+                        StatusCode::BAD_GATEWAY,
+                        "A genre suggestion could not be completed. Please try again.",
+                        htmx,
+                    ));
+                }
+            };
         if genres.is_empty() {
             decision.genre.trim().to_string()
         } else {
@@ -78,7 +109,44 @@ pub async fn suggest_genre(
         }
     };
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "genre": genre })))
+    if htmx {
+        Ok(HttpResponse::Ok()
+            .content_type("text/html; charset=utf-8")
+            .body(genre_success_markup(&genre).into_string()))
+    } else {
+        Ok(HttpResponse::Ok().json(serde_json::json!({ "genre": genre })))
+    }
+}
+
+fn genre_error_response(status: StatusCode, message: &str, htmx: bool) -> HttpResponse {
+    if htmx {
+        HttpResponse::Ok()
+            .content_type("text/html; charset=utf-8")
+            .body(genre_status_markup(message, true).into_string())
+    } else {
+        HttpResponse::build(status).json(serde_json::json!({ "error": message }))
+    }
+}
+
+fn genre_success_markup(genre: &str) -> Markup {
+    let status = if genre.is_empty() {
+        "No suitable genre found.".to_string()
+    } else {
+        format!("Suggested “{genre}”.")
+    };
+    html! {
+        input type="text" class="input join-item" id="genre" name="genre" value=(genre) hx-swap-oob="outerHTML";
+        (genre_status_markup(&status, false))
+    }
+}
+
+fn genre_status_markup(message: &str, is_error: bool) -> Markup {
+    html! {
+        p class=(if is_error { "genre-status chat-status-error" } else { "genre-status" }) id="genre-status" role="status" aria-live="polite" {
+            span class="loading loading-spinner loading-xs htmx-indicator" id="genre-loading" aria-hidden="true" {}
+            (message)
+        }
+    }
 }
 
 /// Every distinct non-empty genre already present in the library.
@@ -203,5 +271,15 @@ mod tests {
         assert!(messages[0].content.contains("confidence"));
         assert!(messages[1].content.contains("Miles Davis"));
         assert!(messages[1].content.contains("Jazz"));
+    }
+
+    #[test]
+    fn htmx_suggestion_returns_oob_genre_input_and_live_status() {
+        let html = genre_success_markup("Jazz").into_string();
+
+        assert!(html.contains("id=\"genre\" name=\"genre\" value=\"Jazz\""));
+        assert!(html.contains("hx-swap-oob=\"outerHTML\""));
+        assert!(html.contains("id=\"genre-status\""));
+        assert!(html.contains("Suggested “Jazz”."));
     }
 }

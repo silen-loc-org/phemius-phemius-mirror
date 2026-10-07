@@ -23,9 +23,10 @@ pub async fn static_asset(state: Data<AppState>, path: web::Path<String>) -> Htt
             "text/javascript; charset=utf-8",
             include_bytes!("../static/assets/h.js"),
         ),
-        "chat.js" => (
+        "hx-sse.js" => (
             "text/javascript; charset=utf-8",
-            include_bytes!("../static/assets/chat.js"),
+            // Vendored from htmx.org 4.0.0's hx-sse extension.
+            include_bytes!("../static/assets/hx-sse.js"),
         ),
         "youtube.js" => (
             "text/javascript; charset=utf-8",

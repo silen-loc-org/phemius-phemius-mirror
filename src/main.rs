@@ -78,6 +78,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(MAX_AUDIO_SIZE + 1024 * 1024))
+            .app_data(web::FormConfig::default().limit(4 * 1024 * 1024))
             .wrap(Logger::default())
             .wrap(IdentityMiddleware::default())
             .wrap(
@@ -140,14 +141,18 @@ async fn main() -> std::io::Result<()> {
 async fn home(state: Data<AppState>, identity: Option<Identity>) -> Result<HttpResponse, Error> {
     if auth::active_user(&state, identity.as_ref())?.is_none() {
         let body = html! {
-            section class="guest-landing" {
-                p class="eyebrow" { "YOUR MUSIC, YOUR SPACE" }
-                h1 { "A home for every song." }
-                p class="guest-intro" { "Keep your music collection together. Add tracks in common audio formats, search your library, and listen right from your browser." }
-                div class="guest-actions" {
-                    a class="btn btn-primary" href="/auth/login" { "Log in to your library" }
-                    @if auth::invites_enabled(&state) {
-                        a class="text-link" href="/auth/signup" { "Have an invitation? Create an account" }
+            section class="hero guest-landing" {
+                div class="hero-content" {
+                    div class="guest-copy" {
+                        p class="eyebrow" { "YOUR MUSIC, YOUR SPACE" }
+                        h1 { "A home for every song." }
+                        p class="guest-intro" { "Keep your music collection together. Add tracks in common audio formats, search your library, and listen right from your browser." }
+                        div class="guest-actions" {
+                            a class="btn btn-primary" href="/auth/login" { "Log in to your library" }
+                            @if auth::invites_enabled(&state) {
+                                a class="link link-primary" href="/auth/signup" { "Have an invitation? Create an account" }
+                            }
+                        }
                     }
                 }
             }

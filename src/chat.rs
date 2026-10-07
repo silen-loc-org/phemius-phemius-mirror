@@ -13,20 +13,25 @@ use actix_web::{
     web::{self, Bytes, Data},
 };
 use duckdb::params;
-use maud::{Markup, html};
+use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
 use uuid::Uuid;
 
 /// Tool round trips allowed per turn before the model is asked to answer.
 const MAX_TOOL_ROUNDS: usize = 8;
 
-/// Characters forwarded per token event when the reply is streamed.
-const TOKEN_CHUNK_CHARS: usize = 96;
-
 #[derive(Deserialize)]
 pub struct ChatRequest {
     messages: Vec<ChatMessage>,
     conversation_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ChatForm {
+    message: String,
+    messages: String,
+    #[serde(default)]
+    conversation_id: String,
 }
 
 #[derive(Deserialize)]
@@ -48,10 +53,26 @@ struct Rejection {
     message: &'static str,
 }
 
-impl Rejection {
-    fn to_response(&self) -> HttpResponse {
-        HttpResponse::build(self.status).json(serde_json::json!({ "error": self.message }))
+fn chat_error_response(status: StatusCode, message: &str, htmx: bool) -> HttpResponse {
+    if htmx {
+        HttpResponse::Ok()
+            .content_type("text/html; charset=utf-8")
+            .body(chat_error_markup(message).into_string())
+    } else {
+        HttpResponse::build(status).json(serde_json::json!({ "error": message }))
     }
+}
+
+fn chat_request_from_form(form: ChatForm) -> Result<ChatRequest, serde_json::Error> {
+    let mut messages = serde_json::from_str::<Vec<ChatMessage>>(&form.messages)?;
+    messages.push(ChatMessage {
+        role: "user".to_string(),
+        content: form.message.trim().to_string(),
+    });
+    Ok(ChatRequest {
+        messages,
+        conversation_id: (!form.conversation_id.is_empty()).then_some(form.conversation_id),
+    })
 }
 
 /// Checks the session, the transcript, and ownership of an existing conversation.
@@ -112,14 +133,33 @@ fn accept_turn(
 pub async fn chat(
     state: Data<AppState>,
     identity: Option<Identity>,
-    request: web::Json<ChatRequest>,
+    request: web::Either<web::Json<ChatRequest>, web::Form<ChatForm>>,
 ) -> Result<HttpResponse, Error> {
+    let (request, htmx) = match request {
+        web::Either::Left(request) => (request.into_inner(), false),
+        web::Either::Right(form) => {
+            let Ok(request) = chat_request_from_form(form.into_inner()) else {
+                return Ok(chat_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "The conversation could not be read. Please try again.",
+                    true,
+                ));
+            };
+            (request, true)
+        }
+    };
     let AcceptedTurn {
         user_id,
         conversation_id,
     } = match accept_turn(&state, identity.as_ref(), &request) {
         Ok(turn) => turn,
-        Err(rejection) => return Ok(rejection.to_response()),
+        Err(rejection) => {
+            return Ok(chat_error_response(
+                rejection.status,
+                rejection.message,
+                htmx,
+            ));
+        }
     };
 
     let model = state.config.inference_model.clone();
@@ -127,46 +167,51 @@ pub async fn chat(
         Ok(turn) => turn,
         Err(error) => {
             log::warn!("Agent turn failed: {error:#}");
-            return Ok(HttpResponse::BadGateway().json(serde_json::json!({
-                "error": "The reply could not be generated. Please try again."
-            })));
+            return Ok(chat_error_response(
+                StatusCode::BAD_GATEWAY,
+                "The reply could not be generated. Please try again.",
+                htmx,
+            ));
         }
     };
     let reply = turn.reply;
     if reply.trim().is_empty() {
-        return Ok(HttpResponse::BadGateway().json(serde_json::json!({
-            "error": "The inference service returned an empty response."
-        })));
+        return Ok(chat_error_response(
+            StatusCode::BAD_GATEWAY,
+            "The inference service returned an empty response.",
+            htmx,
+        ));
     }
 
     let messages = saved_transcript(&request.messages, &turn.tool_trace, &reply);
-    let state = state.clone();
-    let conversation_id_for_stream = conversation_id.clone();
-    let user_id_for_stream = user_id.clone();
+    if let Err(error) = store_reply(&state, &user_id, &conversation_id, &model, &messages) {
+        log::error!("Could not persist AI conversation {conversation_id}: {error:#}");
+        return Ok(chat_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The reply was generated but could not be saved. Please try again.",
+            htmx,
+        ));
+    }
+
+    let user_message = request
+        .messages
+        .last()
+        .expect("validated chat turn ends with a user message")
+        .content
+        .clone();
+    let mut browser_messages = request.messages.clone();
+    browser_messages.push(ChatMessage {
+        role: "assistant".to_string(),
+        content: reply.clone(),
+    });
+    let browser_messages_json = serde_json::to_string(&browser_messages)?;
+    let rendered_user_message = user_message_markup(&user_message).into_string();
+    let rendered_reply = assistant_message_markup(&markdown::to_html(&reply)).into_string();
+    let rendered_state = chat_state_markup(&browser_messages_json, &conversation_id).into_string();
     let stream = async_stream::stream! {
-        // The agent loop has already produced the whole reply, so it is
-        // forwarded in token-sized pieces for the browser transcript.
-        for chunk in token_chunks(&reply) {
-            yield Ok::<Bytes, Error>(inference::sse_event(
-                "token",
-                &serde_json::json!({"text": chunk}),
-            ));
-        }
-        match store_reply(&state, &user_id_for_stream, &conversation_id_for_stream, &model, &messages) {
-            Ok(()) => {
-                yield Ok(inference::sse_event(
-                    "done",
-                    &serde_json::json!({"conversation_id": conversation_id_for_stream}),
-                ));
-            }
-            Err(error) => {
-                log::error!("Could not persist AI conversation {conversation_id_for_stream}: {error:#}");
-                yield Ok(inference::sse_event(
-                    "error",
-                    &serde_json::json!({"error": "The reply was generated but could not be saved. Please try again."}),
-                ));
-            }
-        }
+        yield Ok::<Bytes, Error>(inference::sse_data_event(&rendered_user_message));
+        yield Ok(inference::sse_data_event(&rendered_reply));
+        yield Ok(inference::sse_data_event(&rendered_state));
     };
     Ok(HttpResponse::Ok()
         .insert_header((header::CONTENT_TYPE, "text/event-stream"))
@@ -181,7 +226,7 @@ struct AgentTurn {
     tool_trace: Vec<ChatMessage>,
 }
 
-/// Runs the model with its tools until it answers in prose.
+/// Runs the model with its tools until it answers in Markdown.
 ///
 /// Each round sends the whole transcript; a reply that is a tool call runs
 /// the tool against the sandbox and the result joins the transcript as the
@@ -224,7 +269,7 @@ async fn agent_turn(
     }
     history.push(ChatMessage {
         role: "user".to_string(),
-        content: "No more tool calls. Answer the user now in prose with what you have.".to_string(),
+        content: "No more tool calls. Answer the user now in Markdown with what you have. Keep simple answers concise.".to_string(),
     });
     let reply = complete(state, model, &history).await?;
     Ok(AgentTurn { reply, tool_trace })
@@ -266,20 +311,6 @@ async fn complete(
         .ok_or_else(|| anyhow::anyhow!("the inference service returned no text"))
 }
 
-/// Splits a reply into token-sized pieces without splitting a character.
-fn token_chunks(reply: &str) -> Vec<&str> {
-    reply
-        .char_indices()
-        .map(|(index, _)| index)
-        .step_by(TOKEN_CHUNK_CHARS)
-        .chain([reply.len()])
-        .collect::<Vec<_>>()
-        .windows(2)
-        .map(|window| &reply[window[0]..window[1]])
-        .filter(|chunk| !chunk.is_empty())
-        .collect()
-}
-
 /// Whether the given transcript id belongs to `user_id`.
 ///
 /// A false result is reported as "not found" so an id from another account
@@ -319,14 +350,60 @@ pub fn chat_page(inference_configured: bool) -> Markup {
             }
             div class="chat-space" id="chat-messages" aria-label="Chat conversation" aria-live="polite" {
             }
-            form class="chat-composer" id="chat-form" aria-label="Message composer" data-endpoint="/chat" {
-                textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="3" required {}
-                button class="btn btn-primary" id="chat-send" type="submit" disabled[!inference_configured] { "Send" }
+            form class="chat-composer" id="chat-form" aria-label="Message composer" hx-post="/chat" hx-target="#chat-messages" hx-swap="beforeend scroll:bottom" hx-disable="find fieldset" hx-indicator="#chat-thinking" {
+                input type="hidden" id="chat-history" name="messages" value="[]";
+                input type="hidden" id="chat-conversation-id" name="conversation_id" value="";
+                fieldset {
+                    textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="3" required {}
+                    button class="btn btn-primary" id="chat-send" type="submit" disabled[!inference_configured] { "Send" }
+                }
+                div class="chat-thinking htmx-indicator" id="chat-thinking" role="status" {
+                    span class="loading loading-spinner loading-sm" aria-hidden="true" {}
+                    span { "Phemius is thinking through your library…" }
+                }
                 p class="chat-note" id="chat-status" role="status" {
                     @if inference_configured { "Powered by OpenCode Inference · Enter to send, Shift+Enter for a new line" }
                     @else { "Inference endpoint is not configured" }
                 }
             }
+        }
+    }
+}
+
+fn user_message_markup(content: &str) -> Markup {
+    html! {
+        article class="chat chat-end chat-message chat-message-user" aria-label="You" {
+            div class="chat-header" { "You" }
+            div class="chat-bubble chat-message-content" { (content) }
+        }
+    }
+}
+
+fn assistant_message_markup(rendered_markdown: &str) -> Markup {
+    html! {
+        article class="chat chat-start chat-message chat-message-assistant" aria-label="Assistant" {
+            div class="chat-header" { "Phemius" }
+            div class="chat-bubble chat-message-content" { (PreEscaped(rendered_markdown)) }
+        }
+    }
+}
+
+fn chat_error_markup(message: &str) -> Markup {
+    html! {
+        article class="chat chat-start chat-message chat-message-assistant" aria-label="Phemius error" role="alert" {
+            div class="chat-header" { "Phemius" }
+            div class="chat-bubble chat-bubble-error chat-message-content" { (message) }
+        }
+    }
+}
+
+fn chat_state_markup(messages: &str, conversation_id: &str) -> Markup {
+    html! {
+        input type="hidden" id="chat-history" name="messages" value=(messages) hx-swap-oob="outerHTML";
+        input type="hidden" id="chat-conversation-id" name="conversation_id" value=(conversation_id) hx-swap-oob="outerHTML";
+        textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="3" required hx-swap-oob="outerHTML" {}
+        p class="chat-note" id="chat-status" role="status" hx-swap-oob="outerHTML" {
+            "Powered by OpenCode Inference · Enter to send, Shift+Enter for a new line"
         }
     }
 }
@@ -369,20 +446,20 @@ pub async fn debug_page(
             }
         }
         @if admin {
-            nav class="debug-tabs" aria-label="Debug sections" {
-                a class=(if users_tab { "debug-tab" } else { "debug-tab is-active" }) href="/debug" { "Conversations" }
-                a class=(if users_tab { "debug-tab is-active" } else { "debug-tab" }) href="/debug?tab=users" { "Users" }
+            nav class="tabs tabs-border debug-tabs" role="tablist" aria-label="Debug sections" {
+                a role="tab" aria-selected=(!users_tab) class=(if users_tab { "tab" } else { "tab tab-active" }) href="/debug" { "Conversations" }
+                a role="tab" aria-selected=(users_tab) class=(if users_tab { "tab tab-active" } else { "tab" }) href="/debug?tab=users" { "Users" }
             }
         }
         @if users_tab {
             p class="page-meta" { "Manage accounts on this instance. Removing an account also deletes its saved conversations." }
             @match query.notice.as_deref() {
-                Some("password-reset") => p class="debug-notice" role="status" { "Password updated." },
-                Some("user-removed") => p class="debug-notice" role="status" { "User and saved conversations removed." },
+                Some("password-reset") => div class="alert alert-success debug-notice" role="status" { "Password updated." },
+                Some("user-removed") => div class="alert alert-success debug-notice" role="status" { "User and saved conversations removed." },
                 _ => {},
             }
             div class="debug-table-wrap" {
-                table class="debug-table user-table" {
+                table class="table table-sm debug-table user-table" {
                     thead { tr { th { "Username" } th { "Email" } th { "Created" } th { "Reset password" } th { "Account" } } }
                     tbody { (user_rows(&users, state.config.admin_username.as_deref(), &user_id)) }
                 }
@@ -390,7 +467,7 @@ pub async fn debug_page(
         } @else {
             p class="page-meta" { "Your saved chat transcripts, newest activity first." }
             div class="debug-table-wrap" {
-                table class="debug-table" {
+                table class="table table-sm debug-table" {
                     thead { tr { th { "Conversation" } th { "Messages" } th { "Created" } th { "Updated" } } }
                     tbody id="conversation-rows" {
                         (conversation_rows(&conversations, page, has_more))
@@ -439,17 +516,17 @@ fn user_rows(users: &[StoredUser], admin_username: Option<&str>, current_user_id
                 td { (user.created_at) }
                 td {
                     form class="user-password-form" method="post" action=(format!("/debug/users/{}/password", user.id)) {
-                        input class="input" type="password" name="password" placeholder="New password" minlength="8" maxlength="1024" autocomplete="new-password" aria-label=(format!("New password for {}", user.username)) required;
+                        input class="input input-sm" type="password" name="password" placeholder="New password" minlength="8" maxlength="1024" autocomplete="new-password" aria-label=(format!("New password for {}", user.username)) required;
                         button class="btn btn-outline btn-sm" type="submit" { "Reset" }
                     }
                 }
                 td {
                     @if admin_username != Some(user.username.as_str()) && user.id != current_user_id {
                         form method="post" action=(format!("/debug/users/{}/delete", user.id)) onsubmit="return confirm('Remove this user and their saved conversations?');" {
-                            button class="btn btn-danger btn-sm" type="submit" { "Remove" }
+                            button class="btn btn-error btn-sm" type="submit" { "Remove" }
                         }
                     } @else {
-                        span class="user-protected" { "Admin" }
+                        span class="badge badge-neutral user-protected" { "Admin" }
                     }
                 }
             }
@@ -469,9 +546,11 @@ fn conversation_rows(conversations: &[StoredConversation], page: usize, has_more
                     @let messages = serde_json::from_str::<serde_json::Value>(&conversation.messages)
                         .and_then(|value| serde_json::to_string_pretty(&value))
                         .unwrap_or_else(|_| conversation.messages.clone());
-                    details {
-                        summary { "View transcript" }
-                        pre class="debug-json" { (messages) }
+                    details class="collapse debug-transcript" {
+                        summary class="collapse-title" { "View transcript" }
+                        div class="collapse-content" {
+                            pre class="debug-json" { (messages) }
+                        }
                     }
                 }
                 td { (conversation.created_at) }
@@ -483,7 +562,10 @@ fn conversation_rows(conversations: &[StoredConversation], page: usize, has_more
         }
         @if has_more {
             tr hx-get=(format!("/debug/conversations?page={}", page + 1)) hx-swap="outerHTML" hx-trigger="revealed" {
-                td colspan="4" class="debug-loading" { "Loading more conversations…" }
+                td colspan="4" class="debug-loading" {
+                    span class="loading loading-spinner loading-xs" aria-hidden="true" {}
+                    " Loading more conversations…"
+                }
             }
         }
     }
@@ -524,5 +606,47 @@ mod tests {
             1,
             "the browser conversation stays unchanged"
         );
+    }
+
+    #[test]
+    fn markdown_replies_are_rendered_as_safe_html() {
+        let html = markdown::to_html("## Hi, *Saturn*! 🪐\n\n<script>alert(1)</script>");
+
+        assert!(html.contains("<h2>Hi, <em>Saturn</em>! 🪐</h2>"));
+        assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn chat_page_uses_the_native_htmx_sse_pattern() {
+        let page = chat_page(true).into_string();
+
+        assert!(page.contains("hx-post=\"/chat\""));
+        assert!(page.contains("hx-target=\"#chat-messages\""));
+        assert!(page.contains("hx-swap=\"beforeend scroll:bottom\""));
+        assert!(page.contains("hx-disable=\"find fieldset\""));
+        assert!(page.contains("class=\"loading loading-spinner loading-sm\""));
+    }
+
+    #[test]
+    fn user_message_markup_escapes_html() {
+        let html = user_message_markup("<script>alert(1)</script>").into_string();
+
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<script>"));
+    }
+
+    #[test]
+    fn htmx_form_turn_appends_the_user_message_and_treats_empty_id_as_new() {
+        let request = chat_request_from_form(ChatForm {
+            message: "  Hello  ".to_string(),
+            messages: "[]".to_string(),
+            conversation_id: String::new(),
+        })
+        .expect("valid form transcript");
+
+        assert_eq!(request.messages.len(), 1);
+        assert_eq!(request.messages[0].role, "user");
+        assert_eq!(request.messages[0].content, "Hello");
+        assert_eq!(request.conversation_id, None);
     }
 }

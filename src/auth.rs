@@ -101,18 +101,20 @@ pub fn invites_enabled(state: &AppState) -> bool {
 
 pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
     let body = html! {
-        section class="login-panel" {
-            div class="login-intro" {
-                p class="eyebrow" { "WELCOME BACK" }
-                h1 { "Welcome back." }
-                p { "Sign in to continue to Phemius." }
-            }
-            (login_form())
-            @if invites_enabled(&state) {
-                p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invitation" } }
-            }
-            @if state.config.invite_secret.is_some() {
-                p class="login-footnote" { "Locked out of the admin account? " a class="link" href="/auth/invites" { "Create a rescue invite" } }
+        section class="card card-border login-panel" {
+            div class="card-body" {
+                div class="login-intro" {
+                    p class="eyebrow" { "WELCOME BACK" }
+                    h1 { "Welcome back." }
+                    p { "Sign in to continue to Phemius." }
+                }
+                (login_form())
+                @if invites_enabled(&state) {
+                    p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+                }
+                @if state.config.invite_secret.is_some() {
+                    p class="login-footnote" { "Locked out of the admin account? " a class="link" href="/auth/invites" { "Create a rescue invite" } }
+                }
             }
         }
     };
@@ -122,8 +124,8 @@ pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
 fn login_form() -> Markup {
     html! {
         form class="stack-form" method="post" action="/auth/login" {
-            div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" required autofocus; }
-            div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" required; }
+            div class="field" { label class="label" for="username" { "Username" } input class="input" id="username" name="username" required autofocus; }
+            div class="field" { label class="label" for="password" { "Password" } input class="input" id="password" name="password" type="password" required; }
             div class="form-actions" { button class="btn btn-primary" type="submit" { "Log in" } }
         }
     }
@@ -131,18 +133,20 @@ fn login_form() -> Markup {
 
 fn login_form_error(message: &str, signup_enabled: bool) -> Markup {
     html! {
-        section class="login-panel" {
-            div class="login-intro" {
-                p class="eyebrow" { "WELCOME BACK" }
-                h1 { "Welcome back." }
-                p { "Sign in to continue to Phemius." }
-            }
-            div class="alert alert-error" role="alert" {
-                p { (message) }
-            }
-            (login_form())
-            @if signup_enabled {
-                p class="login-footnote" { a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+        section class="card card-border login-panel" {
+            div class="card-body" {
+                div class="login-intro" {
+                    p class="eyebrow" { "WELCOME BACK" }
+                    h1 { "Welcome back." }
+                    p { "Sign in to continue to Phemius." }
+                }
+                div class="alert alert-error" role="alert" {
+                    p { (message) }
+                }
+                (login_form())
+                @if signup_enabled {
+                    p class="login-footnote" { a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+                }
             }
         }
     }
@@ -210,7 +214,7 @@ pub async fn signup_page(
             .unwrap_or_default()
     );
     let body = html! {
-        section class="card max-w-sm mx-auto" {
+        section class="card card-border max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { "JOIN THE COLLECTION" }
                 h1 class="card-title" { "Create your account" }
@@ -220,10 +224,10 @@ pub async fn signup_page(
                     p class="opacity-70" { "An invitation from an admin is needed to join this private library." }
                 }
                 form class="stack-form" method="post" action=(signup_form_action) {
-                    div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" autocomplete="username" required; }
-                    div class="field" { label for="invite" { "Invitation code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
-                    div class="field" { label for="email" { "Email (optional)" } input class="input" id="email" name="email" type="email"; }
-                    div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" minlength="8" required; }
+                    div class="field" { label class="label" for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" autocomplete="username" required; }
+                    div class="field" { label class="label" for="invite" { "Invitation code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
+                    div class="field" { label class="label" for="email" { "Email (optional)" } input class="input" id="email" name="email" type="email"; }
+                    div class="field" { label class="label" for="password" { "Password" } input class="input" id="password" name="password" type="password" minlength="8" required; }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Create account" } }
                 }
             }
@@ -311,7 +315,7 @@ pub async fn invite_page(
         });
     }
     let body = html! {
-        section class="card max-w-sm mx-auto" {
+        section class="card card-border max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { @if is_admin { "LIBRARY ADMIN" } @else { "ACCOUNT RECOVERY" } }
                 h1 class="card-title" { "Create an invite" }
@@ -322,7 +326,7 @@ pub async fn invite_page(
                 }
                 form class="stack-form" method="post" action="/auth/invites" {
                     @if !is_admin {
-                        div class="field" { label for="invite_secret" { "Recovery invite secret" } input class="input" id="invite_secret" name="invite_secret" type="password" required; }
+                        div class="field" { label class="label" for="invite_secret" { "Recovery invite secret" } input class="input" id="invite_secret" name="invite_secret" type="password" required; }
                     }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Generate invite link" } }
                 }
@@ -376,7 +380,7 @@ pub async fn create_invite(
     );
     log::info!("Generated invite link: {link}");
     let body = html! {
-        section class="card max-w-sm mx-auto" {
+        section class="card card-border max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { "INVITE READY" }
                 h1 class="card-title" { "Share the link" }

@@ -113,9 +113,17 @@ pub fn request(api: &str, model: &str, messages: &[ChatMessage]) -> (String, ser
     }
 }
 
-/// Formats one server-sent event frame.
-pub fn sse_event(event: &str, data: &serde_json::Value) -> Bytes {
-    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+/// Formats one unnamed SSE event carrying an HTML fragment.
+pub fn sse_data_event(data: &str) -> Bytes {
+    let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
+    let mut frame = String::with_capacity(normalized.len() + 8);
+    for line in normalized.split('\n') {
+        frame.push_str("data: ");
+        frame.push_str(line);
+        frame.push('\n');
+    }
+    frame.push('\n');
+    Bytes::from(frame)
 }
 
 /// Extracts the reply text from a non-streaming response of any provider.
@@ -275,6 +283,16 @@ mod tests {
         let (_, payload) = request("https://example.test/inference", "gpt-5.5", &messages);
         assert_eq!(payload["input"].as_array().map(Vec::len), Some(2));
         assert_eq!(payload["input"][0]["role"], "system");
+    }
+
+    #[test]
+    fn sse_html_fragments_are_sent_as_unnamed_multiline_events() {
+        let frame = sse_data_event("<p>Hello</p>\n<p>World</p>");
+
+        assert_eq!(
+            std::str::from_utf8(&frame).expect("SSE is UTF-8"),
+            "data: <p>Hello</p>\ndata: <p>World</p>\n\n"
+        );
     }
 
     #[test]

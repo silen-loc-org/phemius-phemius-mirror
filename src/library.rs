@@ -46,11 +46,11 @@ pub async fn library(
                 p class="eyebrow" { "THE COLLECTION" }
                 h1 { "Your library" }
             }
-            a class="btn btn-primary" href="/songs/new" { "+ Add a song" }
+            a class="btn btn-primary btn-sm" href="/songs/new" { "+ Add a song" }
         }
-        form class="flex gap-4 mb-4" method="get" action="/" {
-            input class="input" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
-            button class="btn btn-outline" type="submit" { "Search" }
+        form class="library-search join" method="get" action="/" {
+            input class="input join-item" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
+            button class="btn btn-outline join-item" type="submit" { "Search" }
         }
         div id="library-results" aria-live="polite" {
             (library_results(&songs, &query))
@@ -85,25 +85,27 @@ pub fn library_results(songs: &[Song], query: &str) -> Markup {
             p class="page-meta" { "Showing " (songs.len()) " matches for “" (query) "”" }
         }
         @if songs.is_empty() {
-            section class="empty-state" {
-                h2 {
-                    @if query.is_empty() { "Your library is ready" } @else { "No songs found" }
-                }
-                p {
-                    @if query.is_empty() { "Add a song to get your collection started." }
-                    @else { "Try another title, artist, album, or genre." }
-                }
-                @if query.is_empty() {
-                    div class="guest-actions" {
-                        a class="btn btn-primary" href="/songs/new" { "Add your first song" }
+            section class="card card-dash empty-state" {
+                div class="card-body" {
+                    h2 class="card-title" {
+                        @if query.is_empty() { "Your library is ready" } @else { "No songs found" }
+                    }
+                    p {
+                        @if query.is_empty() { "Add a song to get your collection started." }
+                        @else { "Try another title, artist, album, or genre." }
+                    }
+                    @if query.is_empty() {
+                        div class="card-actions guest-actions" {
+                            a class="btn btn-primary" href="/songs/new" { "Add your first song" }
+                        }
                     }
                 }
             }
         } @else {
-            section class="task-list" aria-label="Songs" {
+            section class="list task-list" aria-label="Songs" {
                     @for song in songs {
-                        article class="task" {
-                            div class="task-body" {
+                        article class="list-row task" {
+                            div class="task-body list-col-grow" {
                                 h2 class="task-title" { (song.title) }
                                 p class="task-note" {
                                     (song.artist)
