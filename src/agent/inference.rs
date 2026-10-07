@@ -1,6 +1,8 @@
 use actix_web::web::Bytes;
-use anyhow::Result;
+use anyhow::{Context, Result};
+use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
+use std::pin::Pin;
 
 /// One message in a chat transcript, shared by the chat and genre features.
 #[derive(Clone, Deserialize, Serialize)]
@@ -16,6 +18,17 @@ pub struct ChatMessage {
 pub struct InferenceClient {
     pub http: reqwest::Client,
     pub api: String,
+}
+
+/// A stream of text deltas from an inference provider.
+pub type TextStream = Pin<Box<dyn Stream<Item = Result<String>> + Send>>;
+
+#[derive(Clone, Copy)]
+enum StreamFormat {
+    OpenAiChat,
+    OpenAiResponses,
+    Anthropic,
+    Gemini,
 }
 
 impl InferenceClient {
@@ -111,6 +124,157 @@ pub fn request(api: &str, model: &str, messages: &[ChatMessage]) -> (String, ser
             serde_json::json!({"model": model, "messages": messages}),
         )
     }
+}
+
+/// Starts a streaming completion for the provider family that owns `model`.
+pub async fn stream(
+    client: &InferenceClient,
+    model: &str,
+    messages: &[ChatMessage],
+) -> Result<TextStream> {
+    let (url, payload, format) = streaming_request(&client.api, model, messages);
+    let response = client
+        .http
+        .post(url)
+        .json(&payload)
+        .send()
+        .await?
+        .error_for_status()?;
+
+    Ok(read_text_stream(response.bytes_stream(), format))
+}
+
+fn streaming_request(
+    api: &str,
+    model: &str,
+    messages: &[ChatMessage],
+) -> (String, serde_json::Value, StreamFormat) {
+    let (mut url, mut payload) = request(api, model, messages);
+    let format = if model.starts_with("gpt-") {
+        payload["stream"] = serde_json::Value::Bool(true);
+        StreamFormat::OpenAiResponses
+    } else if model.starts_with("claude-") || model.starts_with("qwen") {
+        payload["stream"] = serde_json::Value::Bool(true);
+        StreamFormat::Anthropic
+    } else if model.starts_with("gemini-") {
+        url = url.replace(":generateContent", ":streamGenerateContent?alt=sse");
+        StreamFormat::Gemini
+    } else {
+        payload["stream"] = serde_json::Value::Bool(true);
+        StreamFormat::OpenAiChat
+    };
+    (url, payload, format)
+}
+
+fn read_text_stream<S, B>(body: S, format: StreamFormat) -> TextStream
+where
+    S: Stream<Item = std::result::Result<B, reqwest::Error>> + Send + 'static,
+    B: AsRef<[u8]> + Send + 'static,
+{
+    Box::pin(async_stream::try_stream! {
+        let mut body = Box::pin(body);
+        let mut bytes = Vec::new();
+        let mut event_data = String::new();
+
+        while let Some(chunk) = body.next().await {
+            bytes.extend_from_slice(chunk?.as_ref());
+            while let Some(newline) = bytes.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<_> = bytes.drain(..=newline).collect();
+                if let Some(text) = read_sse_line(&line[..line.len() - 1], &mut event_data, format)? {
+                    yield text;
+                }
+            }
+        }
+
+        if !bytes.is_empty()
+        {
+            match read_sse_line(&bytes, &mut event_data, format)? {
+                Some(text) => yield text,
+                None => {},
+            }
+        }
+        if !event_data.is_empty()
+        {
+            match read_stream_event(&event_data, format)? {
+                Some(text) => yield text,
+                None => {},
+            }
+        }
+    })
+}
+
+fn read_sse_line(
+    line: &[u8],
+    event_data: &mut String,
+    format: StreamFormat,
+) -> Result<Option<String>> {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    if line.is_empty() {
+        if event_data.is_empty() {
+            return Ok(None);
+        }
+        return read_stream_event(&std::mem::take(event_data), format);
+    }
+
+    let Some(data) = line.strip_prefix(b"data:") else {
+        return Ok(None);
+    };
+    let data = data.strip_prefix(b" ").unwrap_or(data);
+    let data = std::str::from_utf8(data).context("inference stream contained invalid UTF-8")?;
+    if !event_data.is_empty() {
+        event_data.push('\n');
+    }
+    event_data.push_str(data);
+    Ok(None)
+}
+
+fn read_stream_event(data: &str, format: StreamFormat) -> Result<Option<String>> {
+    if data == "[DONE]" {
+        return Ok(None);
+    }
+    let event: serde_json::Value =
+        serde_json::from_str(data).context("inference stream returned invalid JSON")?;
+    if let Some(message) = event
+        .pointer("/error/message")
+        .or_else(|| event.pointer("/response/error/message"))
+        .and_then(serde_json::Value::as_str)
+    {
+        anyhow::bail!("inference stream failed: {message}");
+    }
+
+    let text = match format {
+        StreamFormat::OpenAiChat => event
+            .pointer("/choices/0/delta/content")
+            .and_then(content_text),
+        StreamFormat::OpenAiResponses => (event.get("type").and_then(serde_json::Value::as_str)
+            == Some("response.output_text.delta"))
+        .then(|| event.get("delta").and_then(serde_json::Value::as_str))
+        .flatten()
+        .map(str::to_string),
+        StreamFormat::Anthropic => (event.get("type").and_then(serde_json::Value::as_str)
+            == Some("content_block_delta"))
+        .then(|| {
+            event
+                .pointer("/delta/text")
+                .and_then(serde_json::Value::as_str)
+        })
+        .flatten()
+        .map(str::to_string),
+        StreamFormat::Gemini => response_text(&event),
+    };
+    Ok(text.filter(|text| !text.is_empty()))
+}
+
+fn content_text(content: &serde_json::Value) -> Option<String> {
+    if let Some(text) = content.as_str() {
+        return Some(text.to_string());
+    }
+    let text = content
+        .as_array()?
+        .iter()
+        .filter_map(|part| part.get("text").and_then(serde_json::Value::as_str))
+        .collect::<String>();
+    (!text.is_empty()).then_some(text)
 }
 
 /// Formats one unnamed SSE event carrying an HTML fragment.
@@ -286,12 +450,109 @@ mod tests {
     }
 
     #[test]
+    fn streaming_requests_use_each_providers_streaming_endpoint() {
+        let messages = vec![ChatMessage {
+            role: "user".to_string(),
+            content: "Hi".to_string(),
+        }];
+
+        let (url, payload, format) =
+            streaming_request("https://example.test/inference", "kimi-k2.6", &messages);
+        assert!(url.ends_with("/openai/v1/chat/completions"));
+        assert_eq!(payload["stream"], true);
+        assert!(matches!(format, StreamFormat::OpenAiChat));
+
+        let (url, payload, format) =
+            streaming_request("https://example.test/inference", "gpt-5.5", &messages);
+        assert!(url.ends_with("/openai/v1/responses"));
+        assert_eq!(payload["stream"], true);
+        assert!(matches!(format, StreamFormat::OpenAiResponses));
+
+        let (url, payload, format) = streaming_request(
+            "https://example.test/inference",
+            "claude-sonnet-4-6",
+            &messages,
+        );
+        assert!(url.ends_with("/anthropic/v1/messages"));
+        assert_eq!(payload["stream"], true);
+        assert!(matches!(format, StreamFormat::Anthropic));
+
+        let (url, _payload, format) = streaming_request(
+            "https://example.test/inference",
+            "gemini-3.1-pro",
+            &messages,
+        );
+        assert!(url.ends_with(":streamGenerateContent?alt=sse"));
+        assert!(matches!(format, StreamFormat::Gemini));
+    }
+
+    #[test]
     fn sse_html_fragments_are_sent_as_unnamed_multiline_events() {
         let frame = sse_data_event("<p>Hello</p>\n<p>World</p>");
 
         assert_eq!(
             std::str::from_utf8(&frame).expect("SSE is UTF-8"),
             "data: <p>Hello</p>\ndata: <p>World</p>\n\n"
+        );
+    }
+
+    #[test]
+    fn streaming_provider_events_extract_text_deltas() {
+        assert_eq!(
+            read_stream_event(
+                r#"{"choices":[{"delta":{"content":"chat"}}]}"#,
+                StreamFormat::OpenAiChat,
+            )
+            .expect("OpenAI chat delta parses")
+            .as_deref(),
+            Some("chat")
+        );
+        assert_eq!(
+            read_stream_event(
+                r#"{"type":"response.output_text.delta","delta":"responses"}"#,
+                StreamFormat::OpenAiResponses,
+            )
+            .expect("OpenAI Responses delta parses")
+            .as_deref(),
+            Some("responses")
+        );
+        assert_eq!(
+            read_stream_event(
+                r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude"}}"#,
+                StreamFormat::Anthropic,
+            )
+            .expect("Anthropic delta parses")
+            .as_deref(),
+            Some("Claude")
+        );
+        assert_eq!(
+            read_stream_event(
+                r#"{"candidates":[{"content":{"parts":[{"text":"Gemini"}]}}]}"#,
+                StreamFormat::Gemini,
+            )
+            .expect("Gemini delta parses")
+            .as_deref(),
+            Some("Gemini")
+        );
+    }
+
+    #[test]
+    fn streaming_sse_parser_handles_crlf_and_multibyte_text() {
+        let mut data = String::new();
+        assert_eq!(
+            read_sse_line(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"音\"}}]}\r".as_bytes(),
+                &mut data,
+                StreamFormat::OpenAiChat,
+            )
+            .expect("data line parses"),
+            None
+        );
+        assert_eq!(
+            read_sse_line(b"\r", &mut data, StreamFormat::OpenAiChat)
+                .expect("event parses")
+                .as_deref(),
+            Some("音")
         );
     }
 

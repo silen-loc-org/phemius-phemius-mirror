@@ -15,6 +15,7 @@ use actix_web::{
     web::{self, Bytes, Data},
 };
 use duckdb::params;
+use futures_util::StreamExt;
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
 use uuid::Uuid;
@@ -161,62 +162,111 @@ pub async fn chat(
         }
     };
 
-    let model = state.config.inference_model.clone();
-    let turn = match agent::run_turn(&state, &model, &request.messages).await {
-        Ok(turn) => turn,
-        Err(error) => {
-            log::warn!("Agent turn failed: {error:#}");
-            return Ok(chat_error_response(
-                StatusCode::BAD_GATEWAY,
-                "The reply could not be generated. Please try again.",
-                htmx,
-            ));
-        }
-    };
-    if turn.reply.trim().is_empty() {
-        return Ok(chat_error_response(
-            StatusCode::BAD_GATEWAY,
-            "The inference service returned an empty response.",
-            htmx,
-        ));
-    }
-
-    let messages = turn.saved_transcript(&request.messages);
-    let reply = turn.reply;
-    if let Err(error) = store_reply(&state, &user_id, &conversation_id, &model, &messages) {
-        log::error!("Could not persist AI conversation {conversation_id}: {error:#}");
-        return Ok(chat_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "The reply was generated but could not be saved. Please try again.",
-            htmx,
-        ));
-    }
-
-    let user_message = request
-        .messages
-        .last()
-        .expect("validated chat turn ends with a user message")
-        .content
-        .clone();
-    let mut browser_messages = request.messages.clone();
-    browser_messages.push(ChatMessage {
-        role: "assistant".to_string(),
-        content: reply.clone(),
-    });
-    let browser_messages_json = serde_json::to_string(&browser_messages)?;
-    let rendered_user_message = user_message_markup(&user_message).into_string();
-    let rendered_reply = assistant_message_markup(&markdown::to_html(&reply)).into_string();
-    let rendered_state = chat_state_markup(&browser_messages_json, &conversation_id).into_string();
-    let stream = async_stream::stream! {
-        yield Ok::<Bytes, Error>(inference::sse_data_event(&rendered_user_message));
-        yield Ok(inference::sse_data_event(&rendered_reply));
-        yield Ok(inference::sse_data_event(&rendered_state));
-    };
+    let stream = chat_response_stream(state, user_id, conversation_id, request.messages);
     Ok(HttpResponse::Ok()
         .insert_header((header::CONTENT_TYPE, "text/event-stream"))
         .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
         .insert_header(("X-Accel-Buffering", "no"))
         .streaming(stream))
+}
+
+fn chat_response_stream(
+    state: Data<AppState>,
+    user_id: String,
+    conversation_id: String,
+    conversation_messages: Vec<ChatMessage>,
+) -> impl futures_util::Stream<Item = Result<Bytes, Error>> {
+    let model = state.config.inference_model.clone();
+    let user_message = conversation_messages
+        .last()
+        .expect("validated chat turn ends with a user message")
+        .content
+        .clone();
+    let reply_id = format!("chat-reply-{}", Uuid::new_v4().simple());
+    let rendered_user_message = user_message_markup(&user_message).into_string();
+    let rendered_pending = assistant_pending_markup(&reply_id).into_string();
+    async_stream::stream! {
+        yield Ok::<Bytes, Error>(inference::sse_data_event(&rendered_user_message));
+        yield Ok(inference::sse_data_event(&rendered_pending));
+
+        let mut turn_stream = agent::run_turn(
+            state.clone(),
+            model.clone(),
+            conversation_messages.clone(),
+        );
+        let mut completed_turn = None;
+        let mut streamed_reply = String::new();
+        while let Some(event) = turn_stream.next().await {
+            match event {
+                Ok(agent::turn::TurnEvent::ReplyChunk(chunk)) => {
+                    streamed_reply.push_str(&chunk);
+                    let update = assistant_reply_update_markup(&reply_id, &streamed_reply).into_string();
+                    yield Ok(inference::sse_data_event(&update));
+                }
+                Ok(agent::turn::TurnEvent::Thinking) => {
+                    streamed_reply.clear();
+                    let update = assistant_thinking_update_markup(&reply_id).into_string();
+                    yield Ok(inference::sse_data_event(&update));
+                }
+                Ok(agent::turn::TurnEvent::Finished(turn)) => {
+                    completed_turn = Some(turn);
+                    break;
+                }
+                Err(error) => {
+                    log::warn!("Agent turn failed: {error:#}");
+                    let update = assistant_error_update_markup(
+                        &reply_id,
+                        "The reply could not be generated. Please try again.",
+                    ).into_string();
+                    yield Ok(inference::sse_data_event(&update));
+                    return;
+                }
+            }
+        }
+
+        let Some(turn) = completed_turn else {
+            let update = assistant_error_update_markup(
+                &reply_id,
+                "The reply could not be generated. Please try again.",
+            ).into_string();
+            yield Ok(inference::sse_data_event(&update));
+            return;
+        };
+        if turn.reply.trim().is_empty() {
+            let update = assistant_error_update_markup(
+                &reply_id,
+                "The inference service returned an empty response.",
+            ).into_string();
+            yield Ok(inference::sse_data_event(&update));
+            return;
+        }
+
+        let messages = turn.saved_transcript(&conversation_messages);
+        if let Err(error) = store_reply(&state, &user_id, &conversation_id, &model, &messages) {
+            log::error!("Could not persist AI conversation {conversation_id}: {error:#}");
+            let update = assistant_error_update_markup(
+                &reply_id,
+                "The reply was generated but could not be saved. Please try again.",
+            ).into_string();
+            yield Ok(inference::sse_data_event(&update));
+            return;
+        }
+
+        let mut browser_messages = conversation_messages;
+        browser_messages.push(ChatMessage {
+            role: "assistant".to_string(),
+            content: turn.reply,
+        });
+        let browser_messages_json = match serde_json::to_string(&browser_messages) {
+            Ok(messages) => messages,
+            Err(error) => {
+                log::error!("Could not serialize browser chat history: {error}");
+                return;
+            }
+        };
+        let rendered_state = chat_state_markup(&browser_messages_json, &conversation_id).into_string();
+        yield Ok(inference::sse_data_event(&rendered_state));
+    }
 }
 
 /// Whether the given transcript id belongs to `user_id`.
@@ -252,17 +302,24 @@ pub fn chat_page(inference_configured: bool) -> Markup {
     html! {
         section class="chat-page" aria-label="Chat" {
             div class="chat-space" id="chat-messages" aria-label="Chat conversation" aria-live="polite" {
+                div class="chat-empty" {
+                    span class="chat-empty-mark" aria-hidden="true" { "P" }
+                    p class="chat-empty-kicker" { "A LISTENING COMPANION" }
+                    h1 { "A conversation with your music." }
+                    p { "Explore your library one question at a time." }
+                }
             }
-            form class="chat-composer" id="chat-form" aria-label="Message composer" hx-post="/chat" hx-target="#chat-messages" hx-swap="beforeend scroll:bottom" hx-disable="find fieldset" hx-indicator="#chat-thinking" {
+            form class="chat-composer" id="chat-form" aria-label="Message composer" hx-post="/chat" hx-target="#chat-messages" hx-swap="beforeend scroll:bottom" hx-disable="find fieldset" {
                 input type="hidden" id="chat-history" name="messages" value="[]";
                 input type="hidden" id="chat-conversation-id" name="conversation_id" value="";
                 fieldset {
                     textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="2" required {}
-                    button class="btn btn-primary" id="chat-send" type="submit" disabled[!inference_configured] { "Send" }
-                }
-                div class="chat-thinking htmx-indicator" id="chat-thinking" role="status" {
-                    span class="loading loading-spinner loading-sm" aria-hidden="true" {}
-                    span { "Phemius is thinking through your library…" }
+                    button class="btn btn-primary" id="chat-send" type="submit" disabled[!inference_configured] {
+                        span { "Send" }
+                        svg viewBox="0 0 20 20" fill="none" aria-hidden="true" {
+                            path d="M3.5 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round";
+                        }
+                    }
                 }
                 @if !inference_configured {
                     p class="chat-note" id="chat-status" role="status" {
@@ -276,27 +333,65 @@ pub fn chat_page(inference_configured: bool) -> Markup {
 
 fn user_message_markup(content: &str) -> Markup {
     html! {
-        article class="chat chat-end chat-message chat-message-user" aria-label="You" {
-            div class="chat-header" { "You" }
-            div class="chat-bubble chat-message-content" { (content) }
+        article class="chat-message chat-message-user" aria-label="You" {
+            div class="chat-message-meta" { "You" }
+            div class="chat-message-content" { (content) }
         }
     }
 }
 
-fn assistant_message_markup(rendered_markdown: &str) -> Markup {
+fn assistant_pending_markup(reply_id: &str) -> Markup {
     html! {
-        article class="chat chat-start chat-message chat-message-assistant" aria-label="Assistant" {
-            div class="chat-header" { "Phemius" }
-            div class="chat-bubble chat-message-content" { (PreEscaped(rendered_markdown)) }
+        article class="chat-message chat-message-assistant" aria-label="Assistant" {
+            span class="chat-assistant-mark" aria-hidden="true" { "P" }
+            div class="chat-message-main" {
+                div class="chat-message-meta" { "Phemius" }
+                div class="chat-message-content" id=(reply_id) {
+                    div class="chat-thinking" role="status" {
+                        span class="loading loading-spinner loading-sm" aria-hidden="true" {}
+                        span { "Phemius is thinking through your library…" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn assistant_reply_update_markup(reply_id: &str, reply: &str) -> Markup {
+    html! {
+        div id=(reply_id) class="chat-message-content" hx-swap-oob="innerHTML" {
+            (PreEscaped(markdown::to_html(reply)))
+        }
+    }
+}
+
+fn assistant_thinking_update_markup(reply_id: &str) -> Markup {
+    html! {
+        div id=(reply_id) class="chat-message-content" hx-swap-oob="innerHTML" {
+            div class="chat-thinking" role="status" {
+                span class="loading loading-spinner loading-sm" aria-hidden="true" {}
+                span { "Phemius is thinking through your library…" }
+            }
+        }
+    }
+}
+
+fn assistant_error_update_markup(reply_id: &str, message: &str) -> Markup {
+    html! {
+        div id=(reply_id) class="chat-message-content" hx-swap-oob="innerHTML" {
+            p class="text-error" role="alert" { (message) }
         }
     }
 }
 
 fn chat_error_markup(message: &str) -> Markup {
     html! {
-        article class="chat chat-start chat-message chat-message-assistant" aria-label="Phemius error" role="alert" {
-            div class="chat-header" { "Phemius" }
-            div class="chat-bubble chat-bubble-error chat-message-content" { (message) }
+        article class="chat-message chat-message-assistant" aria-label="Phemius error" role="alert" {
+            span class="chat-assistant-mark" aria-hidden="true" { "P" }
+            div class="chat-message-main" {
+                div class="chat-message-meta" { "Phemius" }
+                div class="chat-message-content chat-message-error" { (message) }
+            }
         }
     }
 }
@@ -492,12 +587,35 @@ mod tests {
         assert!(page.contains("hx-target=\"#chat-messages\""));
         assert!(page.contains("hx-swap=\"beforeend scroll:bottom\""));
         assert!(page.contains("hx-disable=\"find fieldset\""));
-        assert!(page.contains("class=\"loading loading-spinner loading-sm\""));
+        assert!(!page.contains("hx-indicator"));
         assert!(!page.contains("A QUIET PLACE TO THINK"));
         assert!(!page.contains("What’s on your mind?"));
         assert!(!page.contains("A simple chat, ready for a conversation."));
         assert!(!page.contains("Powered by OpenCode Inference"));
         assert!(!page.contains("Enter to send, Shift+Enter for a new line"));
+    }
+
+    #[test]
+    fn pending_and_streamed_replies_live_in_the_phemius_chat_message() {
+        let pending = assistant_pending_markup("chat-reply-123").into_string();
+        let update = assistant_reply_update_markup("chat-reply-123", "Hello").into_string();
+
+        assert!(pending.contains("Phemius is thinking through your library…"));
+        assert!(pending.contains("id=\"chat-reply-123\""));
+        assert!(!pending.contains("chat-bubble"));
+        assert!(update.contains("hx-swap-oob=\"innerHTML\""));
+        assert!(update.contains("<p>Hello</p>"));
+    }
+
+    #[test]
+    fn chat_starts_with_a_custom_empty_state_and_uses_custom_message_markup() {
+        let page = chat_page(true).into_string();
+        let user = user_message_markup("Hello").into_string();
+
+        assert!(page.contains("A conversation with your music."));
+        assert!(user.contains("chat-message-user"));
+        assert!(!user.contains("chat-end"));
+        assert!(!user.contains("chat-bubble"));
     }
 
     #[test]
