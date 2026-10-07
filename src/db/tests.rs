@@ -338,3 +338,54 @@ fn migration_converts_song_years_to_nullable_smallints() {
         assert_eq!(year, None, "{id} year should become unknown");
     }
 }
+
+#[test]
+fn migration_handles_legacy_songs_with_existing_search_index() {
+    let db = Connection::open_in_memory().expect("open legacy in-memory DuckDB");
+    db.execute_batch(
+        "CREATE TABLE songs (
+            id VARCHAR PRIMARY KEY,
+            title VARCHAR NOT NULL,
+            artist VARCHAR NOT NULL,
+            album VARCHAR NOT NULL,
+            year VARCHAR NOT NULL,
+            genre VARCHAR NOT NULL,
+            filename VARCHAR NOT NULL,
+            audio BLOB NOT NULL,
+            uploaded_by VARCHAR NOT NULL,
+            uploaded_at VARCHAR NOT NULL
+        );
+        INSERT INTO songs VALUES ('known','Known','Artist','','1959','Jazz','known.flac',X'01','user','2026-01-01');
+        CREATE INDEX songs_search_idx ON songs (artist, title);",
+    )
+    .expect("create a legacy songs table with an existing search index");
+
+    migrate(&db).expect("migrate legacy songs with an existing search index");
+
+    let year_type: String = db
+        .query_row(
+            "SELECT data_type FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'year'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read migrated year type");
+    assert_eq!(year_type, "SMALLINT");
+
+    let status_column: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'status'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("look up migrated status column");
+    assert_eq!(status_column, 1);
+
+    let search_index: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM duckdb_indexes() WHERE index_name = 'songs_search_idx'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("look up recreated search index");
+    assert_eq!(search_index, 1);
+}

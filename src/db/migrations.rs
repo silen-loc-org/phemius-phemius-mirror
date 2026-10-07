@@ -56,6 +56,9 @@ pub fn migrate(connection: &Connection) -> Result<()> {
             |row| row.get::<_, i64>(0),
         )?
         > 0;
+    // DuckDB won't alter a table while an index depends on it. This index is
+    // recreated after all song schema migrations have completed.
+    connection.execute_batch("DROP INDEX IF EXISTS songs_search_idx;")?;
     // Upgrade databases created before asynchronous FLAC ingest.
     let _ = connection.execute(
         "ALTER TABLE songs ADD COLUMN status VARCHAR DEFAULT 'ready'",
