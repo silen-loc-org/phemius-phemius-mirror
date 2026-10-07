@@ -10,7 +10,7 @@ pub struct Config {
     pub port: u16,
     pub db_path: String,
     pub reset_db: bool,
-    pub invite_secret: Option<String>,
+    pub admin_username: Option<String>,
     pub inference_api: String,
     pub inference_api_key: Option<String>,
     pub inference_model: String,
@@ -26,6 +26,16 @@ pub struct Config {
 pub fn from_env() -> Result<Config> {
     let db_path = env::var("DB_PATH").unwrap_or_else(|_| "phemius.duckdb".to_string());
     let reset_db = env::var("RESET_DB").is_ok_and(|value| value == "true");
+    let admin_username = env::var("ADMIN_USERNAME")
+        .ok()
+        .map(|username| username.trim().to_string())
+        .filter(|username| !username.is_empty());
+    if admin_username
+        .as_ref()
+        .is_some_and(|username| username.len() < 3 || username.len() > 32)
+    {
+        return Err(anyhow!("ADMIN_USERNAME must be 3–32 characters"));
+    }
     let session_key = if let Ok(secret) = env::var("SESSION_SECRET") {
         Key::try_from(secret.as_bytes())
             .map_err(|_| anyhow!("SESSION_SECRET must contain at least 64 bytes"))?
@@ -40,9 +50,7 @@ pub fn from_env() -> Result<Config> {
             .unwrap_or(8080),
         db_path,
         reset_db,
-        invite_secret: env::var("INVITE_SECRET")
-            .ok()
-            .filter(|secret| !secret.is_empty()),
+        admin_username,
         inference_api: env::var("INFERENCE_API")
             .unwrap_or_else(|_| "https://opencode.ai/inference".to_string())
             .trim_end_matches('/')

@@ -1,5 +1,5 @@
 use crate::{
-    auth::current_user,
+    auth::active_user,
     inference::{self, ChatMessage, InferenceClient},
     state::{AppState, database},
 };
@@ -42,7 +42,7 @@ pub async fn suggest_genre(
     identity: Option<Identity>,
     request: web::Json<GenreSuggestionRequest>,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
     if !state.inference.configured() {

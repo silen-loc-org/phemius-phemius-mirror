@@ -58,7 +58,11 @@ async fn main() -> std::io::Result<()> {
     let config = config::from_env().expect("valid application configuration");
     let port = config.port;
     let state = Data::new(AppState {
-        db: LazyDatabase::new(config.db_path.clone(), config.reset_db),
+        db: LazyDatabase::new(
+            config.db_path.clone(),
+            config.reset_db,
+            config.admin_username.clone(),
+        ),
         pending_resumed: Once::new(),
         inference: InferenceClient::new(
             config.inference_api.clone(),
@@ -98,6 +102,14 @@ async fn main() -> std::io::Result<()> {
                 "/debug/conversations",
                 web::get().to(chat::debug_conversations_page),
             )
+            .route(
+                "/debug/users/{id}/password",
+                web::post().to(auth::reset_user_password),
+            )
+            .route(
+                "/debug/users/{id}/delete",
+                web::post().to(auth::remove_user),
+            )
             .route("/songs/search", web::get().to(library::library_search))
             .route("/songs/suggest-genre", web::post().to(genre::suggest_genre))
             .route("/songs/new", web::get().to(songs::new_song_page))
@@ -120,7 +132,7 @@ async fn main() -> std::io::Result<()> {
 
 /// Landing page: a pitch for guests, the chat surface for signed-in users.
 async fn home(state: Data<AppState>, identity: Option<Identity>) -> Result<HttpResponse, Error> {
-    if auth::current_user(identity.as_ref()).is_none() {
+    if auth::active_user(&state, identity.as_ref())?.is_none() {
         let body = html! {
             section class="guest-landing" {
                 p class="eyebrow" { "YOUR MUSIC, YOUR SPACE" }
@@ -128,7 +140,9 @@ async fn home(state: Data<AppState>, identity: Option<Identity>) -> Result<HttpR
                 p class="guest-intro" { "Keep your music collection together. Add tracks in common audio formats, search your library, and listen right from your browser." }
                 div class="guest-actions" {
                     a class="btn btn-primary" href="/auth/login" { "Log in to your library" }
-                    a class="text-link" href="/auth/signup" { "Have an invite? Create an account" }
+                    @if auth::invites_enabled(&state) {
+                        a class="text-link" href="/auth/signup" { "Have an invitation? Create an account" }
+                    }
                 }
             }
         };

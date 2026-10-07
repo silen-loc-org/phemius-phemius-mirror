@@ -27,12 +27,8 @@ pub struct SignupForm {
     username: String,
     email: String,
     password: String,
+    #[serde(default)]
     invite: String,
-}
-
-#[derive(Deserialize)]
-pub struct InviteForm {
-    invite_secret: String,
 }
 
 #[derive(Deserialize)]
@@ -40,9 +36,40 @@ pub struct SignupQuery {
     invite: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct ResetPasswordForm {
+    password: String,
+}
+
 /// The logged-in user's id, if the session carries a valid identity.
 pub fn current_user(identity: Option<&Identity>) -> Option<String> {
     identity?.id().ok()
+}
+
+/// Returns the signed-in user only while its account still exists.
+///
+/// This makes account removal revoke access for existing identity cookies on
+/// their next authenticated request instead of leaving a deleted account usable.
+pub fn active_user(
+    state: &web::Data<AppState>,
+    identity: Option<&Identity>,
+) -> Result<Option<String>, Error> {
+    let Some(user_id) = current_user(identity) else {
+        return Ok(None);
+    };
+    let db = database(state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let exists: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM users WHERE id = ?",
+            [&user_id],
+            |row| row.get(0),
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    if exists > 0 {
+        Ok(Some(user_id))
+    } else {
+        Ok(None)
+    }
 }
 
 pub fn password_hash(password: &str) -> Result<String> {
@@ -61,16 +88,16 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
     })
 }
 
-/// Whether invite-gated signup is available in this instance.
+/// Whether account setup and invite-based signup are enabled.
 pub fn invites_enabled(state: &AppState) -> bool {
     state
         .config
-        .invite_secret
+        .admin_username
         .as_ref()
-        .is_some_and(|secret| !secret.is_empty())
+        .is_some_and(|username| !username.is_empty())
 }
 
-pub async fn login_page() -> HttpResponse {
+pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
     let body = html! {
         section class="login-panel" {
             div class="login-intro" {
@@ -79,7 +106,9 @@ pub async fn login_page() -> HttpResponse {
                 p { "Sign in to continue to Phemius." }
             }
             (login_form())
-            p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invite" } }
+            @if invites_enabled(&state) {
+                p class="login-footnote" { "Need an account? " a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+            }
         }
     };
     layout("Log in", body, false)
@@ -95,7 +124,7 @@ fn login_form() -> Markup {
     }
 }
 
-fn login_form_error(message: &str) -> Markup {
+fn login_form_error(message: &str, signup_enabled: bool) -> Markup {
     html! {
         section class="login-panel" {
             div class="login-intro" {
@@ -107,7 +136,9 @@ fn login_form_error(message: &str) -> Markup {
                 p { (message) }
             }
             (login_form())
-            p class="login-footnote" { a class="link" href="/auth/signup" { "Sign up with an invite" } }
+            @if signup_enabled {
+                p class="login-footnote" { a class="link" href="/auth/signup" { "Sign up with an invitation" } }
+            }
         }
     }
 }
@@ -129,8 +160,13 @@ pub async fn login(
     if let Some((id, _hash)) = found.filter(|(_, hash)| verify_password(&form.password, hash)) {
         Identity::login(&req.extensions(), id)
             .map_err(actix_web::error::ErrorInternalServerError)?;
+        let destination = if state.config.admin_username.as_deref() == Some(&form.username) {
+            "/auth/invites"
+        } else {
+            "/"
+        };
         return Ok(HttpResponse::SeeOther()
-            .insert_header((header::LOCATION, "/"))
+            .insert_header((header::LOCATION, destination))
             .finish());
     }
     Ok(HttpResponse::build(StatusCode::UNAUTHORIZED)
@@ -138,7 +174,10 @@ pub async fn login(
         .body(
             layout_markup(
                 "Log in",
-                &login_form_error("That username and password didn’t match."),
+                &login_form_error(
+                    "That username and password didn’t match.",
+                    invites_enabled(&state),
+                ),
                 false,
             )
             .into_string(),
@@ -148,19 +187,45 @@ pub async fn login(
 pub async fn signup_page(
     state: web::Data<AppState>,
     query: web::Query<SignupQuery>,
-) -> HttpResponse {
+) -> Result<HttpResponse, Error> {
     if !invites_enabled(&state) {
-        return HttpResponse::NotFound().finish();
+        return Ok(HttpResponse::NotFound().finish());
     }
+    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let user_count: i64 = db
+        .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    let first_admin = user_count == 0;
+    let signup_form_action = if first_admin {
+        "/auth/signup".to_string()
+    } else {
+        format!(
+            "/auth/signup{}",
+            query
+                .invite
+                .as_deref()
+                .map(|invite| format!("?invite={invite}"))
+                .unwrap_or_default()
+        )
+    };
+    let configured_admin = state.config.admin_username.as_deref().unwrap_or_default();
     let body = html! {
         section class="card max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { "JOIN THE COLLECTION" }
-                h1 class="card-title" { "Create your account" }
-                p class="opacity-70" { "An invitation is needed to join this private library." }
-                form class="stack-form" method="post" action=(format!("/auth/signup{}", query.invite.as_deref().map(|invite| format!("?invite={invite}")).unwrap_or_default())) {
-                    div class="field" { label for="invite" { "Invite code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
-                    div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" required; }
+                h1 class="card-title" { @if first_admin { "Set up the admin account" } @else { "Create your account" } }
+                @if first_admin {
+                    p class="opacity-70" { "This instance has no accounts yet. Create the configured admin account to get started." }
+                } @else {
+                    p class="opacity-70" { "An invitation from an admin is needed to join this private library." }
+                }
+                form class="stack-form" method="post" action=(signup_form_action) {
+                    @if first_admin {
+                        div class="field" { label for="username" { "Admin username" } input class="input" id="username" name="username" value=(configured_admin) readonly required; }
+                    } @else {
+                        div class="field" { label for="invite" { "Invitation code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
+                        div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" required; }
+                    }
                     div class="field" { label for="email" { "Email (optional)" } input class="input" id="email" name="email" type="email"; }
                     div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" minlength="8" required; }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Create account" } }
@@ -168,7 +233,7 @@ pub async fn signup_page(
             }
         }
     };
-    layout("Create account", body, false)
+    Ok(layout("Create account", body, false))
 }
 
 pub async fn signup(
@@ -184,8 +249,6 @@ pub async fn signup(
         return Ok(HttpResponse::BadRequest()
             .body("Username must be 3–32 characters and password at least 8 characters."));
     }
-    let password_hash =
-        password_hash(&form.password).map_err(actix_web::error::ErrorInternalServerError)?;
     let invite = if form.invite.trim().is_empty() {
         query.invite.as_deref().unwrap_or_default()
     } else {
@@ -195,19 +258,32 @@ pub async fn signup(
     let tx = db
         .transaction()
         .map_err(actix_web::error::ErrorInternalServerError)?;
-    let valid = tx
-        .query_row(
-            "SELECT COUNT(*) FROM invites WHERE token = ?",
+    let user_count: i64 = tx
+        .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    let is_first_admin = user_count == 0
+        && state
+            .config
+            .admin_username
+            .as_deref()
+            .is_some_and(|admin| admin == form.username.trim());
+    let valid_invite = if is_first_admin {
+        true
+    } else {
+        tx.query_row(
+            "SELECT COUNT(*) FROM invites WHERE token = ? AND expires_at::TIMESTAMPTZ > current_timestamp",
             [invite],
             |row| row.get::<_, i64>(0),
         )
-        .unwrap_or(0)
-        > 0;
-    if !valid {
-        return Ok(
-            HttpResponse::BadRequest().body("That invite is invalid or has already been used.")
-        );
+        .map_err(actix_web::error::ErrorInternalServerError)?
+            > 0
+    };
+    if !valid_invite {
+        return Ok(HttpResponse::BadRequest()
+            .body("That invitation is invalid, expired, or already used."));
     }
+    let password_hash =
+        password_hash(&form.password).map_err(actix_web::error::ErrorInternalServerError)?;
     let user_id = Uuid::new_v4().to_string();
     let email = form.email.trim();
     let email = (!email.is_empty()).then_some(email);
@@ -224,8 +300,10 @@ pub async fn signup(
         log::debug!("Signup insert rejected: {error}");
         return Ok(HttpResponse::Conflict().body("That username is already taken."));
     }
-    tx.execute("DELETE FROM invites WHERE token = ?", [invite])
-        .map_err(actix_web::error::ErrorInternalServerError)?;
+    if !is_first_admin {
+        tx.execute("DELETE FROM invites WHERE token = ?", [invite])
+            .map_err(actix_web::error::ErrorInternalServerError)?;
+    }
     tx.commit()
         .map_err(actix_web::error::ErrorInternalServerError)?;
     Ok(HttpResponse::SeeOther()
@@ -233,44 +311,61 @@ pub async fn signup(
         .finish())
 }
 
-pub async fn invite_page(state: web::Data<AppState>) -> HttpResponse {
+pub async fn invite_page(
+    state: web::Data<AppState>,
+    identity: Option<Identity>,
+) -> Result<HttpResponse, Error> {
     if !invites_enabled(&state) {
-        return HttpResponse::NotFound().finish();
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    if !is_admin(&state, identity.as_ref())? {
+        return Ok(if active_user(&state, identity.as_ref())?.is_some() {
+            HttpResponse::Forbidden().body("Only the configured admin can create invitations.")
+        } else {
+            HttpResponse::SeeOther()
+                .insert_header((header::LOCATION, "/auth/login"))
+                .finish()
+        });
     }
     let body = html! {
         section class="card max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { "LIBRARY ADMIN" }
                 h1 class="card-title" { "Create an invite" }
-                p class="opacity-70" { "Enter the configured invite secret to generate a one-time signup link." }
+                p class="opacity-70" { "Generate a one-time signup link. It expires after 24 hours." }
                 form class="stack-form" method="post" action="/auth/invites" {
-                    div class="field" { label for="invite_secret" { "Invite secret" } input class="input" id="invite_secret" name="invite_secret" type="password" required; }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Generate invite link" } }
                 }
             }
         }
     };
-    layout("Create an invite", body, false)
+    Ok(layout("Create an invite", body, true))
 }
 
 pub async fn create_invite(
-    form: web::Form<InviteForm>,
     state: web::Data<AppState>,
+    identity: Option<Identity>,
     req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
-    if state
-        .config
-        .invite_secret
-        .as_deref()
-        .is_none_or(|secret| secret != form.invite_secret)
-    {
-        return Ok(HttpResponse::Unauthorized().body("Invalid invite secret."));
+    if !invites_enabled(&state) {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    if !is_admin(&state, identity.as_ref())? {
+        return Ok(if active_user(&state, identity.as_ref())?.is_some() {
+            HttpResponse::Forbidden().body("Only the configured admin can create invitations.")
+        } else {
+            HttpResponse::SeeOther()
+                .insert_header((header::LOCATION, "/auth/login"))
+                .finish()
+        });
     }
     let token = Uuid::new_v4().to_string();
+    let created_at = chrono::Utc::now();
+    let expires_at = created_at + chrono::Duration::days(1);
     let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
     db.execute(
-        "INSERT INTO invites (token,created_at) VALUES (?,?)",
-        params![token, chrono::Utc::now().to_rfc3339()],
+        "INSERT INTO invites (token,created_at,expires_at) VALUES (?,?,?)",
+        params![token, created_at.to_rfc3339(), expires_at.to_rfc3339()],
     )
     .map_err(actix_web::error::ErrorInternalServerError)?;
     let connection_info = req.connection_info();
@@ -285,13 +380,137 @@ pub async fn create_invite(
             div class="card-body gap-4" {
                 p class="eyebrow" { "INVITE READY" }
                 h1 class="card-title" { "Share the link" }
-                p class="opacity-70" { "This link can be used once to create an account." }
+                p class="opacity-70" { "This link can be used once to create an account and expires in 24 hours." }
                 p { a class="link link-primary" href=(link) { (link) } }
                 a class="btn btn-outline" href="/auth/invites" { "Create another" }
             }
         }
     };
-    Ok(layout("Invite created", body, false))
+    Ok(layout("Invite created", body, true))
+}
+
+pub async fn reset_user_password(
+    path: web::Path<String>,
+    form: web::Form<ResetPasswordForm>,
+    state: web::Data<AppState>,
+    identity: Option<Identity>,
+) -> Result<HttpResponse, Error> {
+    if !is_admin(&state, identity.as_ref())? {
+        return Ok(if active_user(&state, identity.as_ref())?.is_some() {
+            HttpResponse::Forbidden().body("Only the configured admin can manage users.")
+        } else {
+            HttpResponse::SeeOther()
+                .insert_header((header::LOCATION, "/auth/login"))
+                .finish()
+        });
+    }
+    if form.password.len() < 8 || form.password.len() > 1024 {
+        return Ok(HttpResponse::BadRequest().body("Password must be 8–1024 characters."));
+    }
+    let password_hash =
+        password_hash(&form.password).map_err(actix_web::error::ErrorInternalServerError)?;
+    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let updated = db
+        .execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            params![password_hash, path.as_str()],
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    if updated == 0 {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    Ok(redirect_to_users("password-reset"))
+}
+
+pub async fn remove_user(
+    path: web::Path<String>,
+    state: web::Data<AppState>,
+    identity: Option<Identity>,
+) -> Result<HttpResponse, Error> {
+    if !is_admin(&state, identity.as_ref())? {
+        return Ok(if active_user(&state, identity.as_ref())?.is_some() {
+            HttpResponse::Forbidden().body("Only the configured admin can manage users.")
+        } else {
+            HttpResponse::SeeOther()
+                .insert_header((header::LOCATION, "/auth/login"))
+                .finish()
+        });
+    }
+    let Some(admin_username) = state.config.admin_username.as_deref() else {
+        return Ok(HttpResponse::Forbidden().finish());
+    };
+    let Some(admin_id) = current_user(identity.as_ref()) else {
+        return Ok(HttpResponse::SeeOther()
+            .insert_header((header::LOCATION, "/auth/login"))
+            .finish());
+    };
+    if path.as_str() == admin_id {
+        return Ok(
+            HttpResponse::Conflict().body("You cannot remove the account you are signed in with.")
+        );
+    }
+
+    let mut db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let tx = db
+        .transaction()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    let target_exists: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM users WHERE id = ?",
+            [path.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    if target_exists == 0 {
+        return Ok(HttpResponse::NotFound().finish());
+    }
+    let target_username: String = tx
+        .query_row(
+            "SELECT username FROM users WHERE id = ?",
+            [path.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    if target_username == admin_username {
+        return Ok(HttpResponse::Conflict().body("The configured admin account cannot be removed."));
+    }
+    tx.execute(
+        "DELETE FROM ai_conversations WHERE user_id = ?",
+        [path.as_str()],
+    )
+    .map_err(actix_web::error::ErrorInternalServerError)?;
+    tx.execute("DELETE FROM users WHERE id = ?", [path.as_str()])
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    tx.commit()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    Ok(redirect_to_users("user-removed"))
+}
+
+fn redirect_to_users(notice: &str) -> HttpResponse {
+    HttpResponse::SeeOther()
+        .insert_header((
+            header::LOCATION,
+            format!("/debug?tab=users&notice={notice}"),
+        ))
+        .finish()
+}
+
+pub fn is_admin(state: &web::Data<AppState>, identity: Option<&Identity>) -> Result<bool, Error> {
+    let (Some(admin_username), Some(user_id)) = (
+        state.config.admin_username.as_deref(),
+        current_user(identity),
+    ) else {
+        return Ok(false);
+    };
+    let db = database(state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM users WHERE id = ? AND username = ?",
+            params![user_id, admin_username],
+            |row| row.get(0),
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    Ok(count > 0)
 }
 
 pub async fn logout(identity: Identity) -> HttpResponse {

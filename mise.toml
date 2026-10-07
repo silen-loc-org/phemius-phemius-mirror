@@ -2,7 +2,7 @@
 PORT = "9999"
 DB_PATH = "phemius.duckdb"
 RESET_DB = "true"
-INVITE_SECRET = "phemius-local"
+ADMIN_USERNAME = "admin"
 INFERENCE_API = "https://opencode.ai/inference"
 INFERENCE_MODEL = "gpt-5-nano"
 CACHE_CONTROL = "none"

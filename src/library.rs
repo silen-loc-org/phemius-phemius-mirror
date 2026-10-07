@@ -1,5 +1,5 @@
 use crate::{
-    auth::current_user,
+    auth::active_user,
     db::{self, Song},
     state::{AppState, database},
     views::layout,
@@ -30,7 +30,7 @@ pub async fn library(
     identity: Option<Identity>,
     req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
@@ -65,7 +65,7 @@ pub async fn library_search(
     identity: Option<Identity>,
     req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
     let query = search_term(&req);

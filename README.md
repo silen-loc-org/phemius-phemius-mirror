@@ -11,7 +11,7 @@ mise install
 mise run run
 ```
 
-The app listens at <http://localhost:9080>. To create an account, visit `/auth/invites`, enter the configured `INVITE_SECRET`, and open the one-time invite URL it generates. Login and account creation use Argon2 password hashes. Set `SESSION_SECRET` to a stable value to preserve sessions across restarts.
+The app listens at <http://localhost:9080>. Set `ADMIN_USERNAME` to the username that should administer the library. On an empty database, visit `/auth/signup` and create that first admin account before exposing the instance; after signing in, use `/auth/invites` to generate one-time invitation links. Each link expires after 24 hours. `mise.toml` enables `RESET_DB`, which instead seeds the configured admin username with the development password `admin`. Login and account creation use Argon2 password hashes. Set `SESSION_SECRET` to a stable value to preserve sessions across restarts.
 
 ## Docker
 
@@ -19,7 +19,7 @@ The release image runs as an unprivileged user, listens on port 80, and persists
 
 ```sh
 printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 64)" > .env
-printf 'INVITE_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+printf 'ADMIN_USERNAME=%s\n' 'admin' >> .env
 printf 'DB_PATH=%s\n' '/storage/phemius.duckdb' >> .env
 docker build -t phemius .
 docker run -d --name phemius --restart unless-stopped \
@@ -42,13 +42,13 @@ The process binds its port and answers `/up` without touching DuckDB. The databa
 | `PORT` | `8080` (Docker: `80`) | TCP port for the HTTP server. |
 | `DB_PATH` | `phemius.duckdb` | DuckDB database file. Store it on persistent storage in deployed environments (the Docker image uses `/storage/phemius.duckdb`, set at runtime). Converted FLAC bytes are stored as DuckDB BLOBs in this database. |
 | `SESSION_SECRET` | Generated on startup | Stable secret of at least 64 bytes used to encrypt/sign the session cookie. Generate with `openssl rand -hex 64`. If omitted, active sessions expire when the process restarts. |
-| `INVITE_SECRET` | Unset | Enables `/auth/invites` to create one-time signup links. The secret is entered on that page; an empty or unset value disables invites and signup. |
-| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `admin` and password `admin`. Applied when the database is first opened, not at startup. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
+| `ADMIN_USERNAME` | Unset | Username of the administrator allowed to create invitations. On an empty database, signup is open only for this username to create the initial admin account; create it before exposing the instance. Setting this to an existing account's username makes that account the admin. Once an account exists, new accounts require an invitation. |
+| `RESET_DB` | `false` | Set exactly to `true` to delete the file at `DB_PATH` and seed a login with username `ADMIN_USERNAME` (or `admin` if unset) and password `admin`. Applied when the database is first opened, not at startup. Destructive; only use for disposable local data, then change the seeded password before exposing the app. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving behind HTTPS so session cookies are only sent over secure connections. |
 | `INFERENCE_API` | `https://opencode.ai/inference` | Base URL for the OpenCode Console inference API. The server initializes a reusable HTTP client with this URL. |
 | `GO_AI_API_KEY` | Unset | OpenCode Console service account key sent as a Bearer token by the server. Set it in `.env`; it is never exposed to the browser. `INFERENCE_API_KEY` is also accepted as a fallback. |
 | `INFERENCE_MODEL` | `gpt-5-nano` | Server-side model used for chat. Users cannot select or view the model. |
 
-The chat sends conversation turns through the server to the matching OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini endpoint. Completed transcripts are stored in DuckDB and are available on the login-protected `/debug` page, which loads conversations in pages as you scroll. Keep `.env` private. `RESET_DB=true` recreates the DuckDB database and seeds the `admin` / `admin` account when the database is first opened; only use it for disposable local data.
+The chat sends conversation turns through the server to the matching OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, or Gemini endpoint. Completed transcripts are stored in DuckDB and are available on the login-protected `/debug` page, which loads conversations in pages as you scroll. The configured admin also sees a Users tab there, where they can reset passwords or remove accounts. Keep `.env` private. `RESET_DB=true` recreates the DuckDB database and seeds the configured admin (or `admin`) with the password `admin` when the database is first opened; only use it for disposable local data.
 
 The chat agent can answer questions about the library itself. It has two tools: `db_discovery` returns the current schema of the music tables, and `db_query` runs one SQL statement the model wrote. Model queries never touch the library database: each call copies the music tables into a fresh in-memory DuckDB that is configured with external access off (no local file or network reads), parses the statement with a hand-tuned DuckDB dialect to require a single read-only statement, runs it against the copy, and drops the in-memory database before the call returns. The `audio` blob is copied as a size, never as bytes.

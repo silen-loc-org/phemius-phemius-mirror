@@ -1,6 +1,6 @@
 use crate::{
     audio::{self, TrackMetadata},
-    auth::current_user,
+    auth::active_user,
     db,
     state::{AppState, database},
     views::layout,
@@ -30,11 +30,14 @@ pub struct EditSongForm {
     genre: String,
 }
 
-pub async fn new_song_page(state: Data<AppState>, identity: Option<Identity>) -> HttpResponse {
-    if current_user(identity.as_ref()).is_none() {
-        return HttpResponse::SeeOther()
+pub async fn new_song_page(
+    state: Data<AppState>,
+    identity: Option<Identity>,
+) -> Result<HttpResponse, Error> {
+    if active_user(&state, identity.as_ref())?.is_none() {
+        return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
-            .finish();
+            .finish());
     }
     let body = html! {
         section class="card song-form-card mx-auto" {
@@ -74,7 +77,7 @@ pub async fn new_song_page(state: Data<AppState>, identity: Option<Identity>) ->
             }
         }
     };
-    layout("Add a song", body, true)
+    Ok(layout("Add a song", body, true))
 }
 
 pub async fn edit_song_page(
@@ -82,7 +85,7 @@ pub async fn edit_song_page(
     state: Data<AppState>,
     identity: Option<Identity>,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
@@ -146,7 +149,7 @@ pub async fn update_song(
     state: Data<AppState>,
     identity: Option<Identity>,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
@@ -185,7 +188,7 @@ pub async fn upload_song(
     state: Data<AppState>,
     identity: Option<Identity>,
 ) -> Result<HttpResponse, Error> {
-    let Some(user_id) = current_user(identity.as_ref()) else {
+    let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
@@ -327,7 +330,7 @@ pub async fn play_song(
     identity: Option<Identity>,
     req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
-    if current_user(identity.as_ref()).is_none() {
+    if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
     let audio = {

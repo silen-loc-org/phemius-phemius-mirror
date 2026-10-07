@@ -1,7 +1,7 @@
 use crate::{
-    auth::current_user,
+    auth::{active_user, is_admin},
     config::APP_VERSION,
-    db::{self, StoredConversation},
+    db::{self, StoredConversation, StoredUser},
     dbtools,
     inference::{self, ChatMessage},
     state::{AppState, database},
@@ -33,6 +33,8 @@ pub struct ChatRequest {
 #[derive(Deserialize)]
 pub struct PageQuery {
     page: Option<usize>,
+    tab: Option<String>,
+    notice: Option<String>,
 }
 
 /// A validated chat turn, ready to be forwarded upstream.
@@ -59,12 +61,21 @@ fn accept_turn(
     identity: Option<&Identity>,
     request: &ChatRequest,
 ) -> std::result::Result<AcceptedTurn, Rejection> {
-    if current_user(identity).is_none() {
-        return Err(Rejection {
-            status: StatusCode::UNAUTHORIZED,
-            message: "Please log in to use chat.",
-        });
-    }
+    let user_id = match active_user(state, identity) {
+        Ok(Some(user_id)) => user_id,
+        Ok(None) => {
+            return Err(Rejection {
+                status: StatusCode::UNAUTHORIZED,
+                message: "Please log in to use chat.",
+            });
+        }
+        Err(_) => {
+            return Err(Rejection {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                message: "Account authentication is temporarily unavailable.",
+            });
+        }
+    };
     if !state.inference.configured() {
         return Err(Rejection {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -77,7 +88,6 @@ fn accept_turn(
             message: "Send up to 40 non-empty user and assistant messages, with your message last.",
         });
     }
-    let user_id = current_user(identity).unwrap_or_default();
     let conversation_id = match request.conversation_id.as_deref() {
         Some(id) if Uuid::parse_str(id).is_ok() => id.to_string(),
         Some(_) => {
@@ -306,35 +316,78 @@ pub async fn debug_page(
     identity: Option<Identity>,
     query: web::Query<PageQuery>,
 ) -> Result<HttpResponse, Error> {
-    let Some(user_id) = current_user(identity.as_ref()) else {
+    let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(HttpResponse::SeeOther()
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     };
+    let admin = is_admin(&state, identity.as_ref())?;
+    let users_tab = query.tab.as_deref() == Some("users");
+    if users_tab && !admin {
+        return Ok(HttpResponse::Forbidden().finish());
+    }
     let page = query.page.unwrap_or(1).max(1);
-    let (conversations, has_more) = {
+    let (conversations, has_more, users) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db::stored_conversations(&db, &user_id, page)
-            .map_err(actix_web::error::ErrorInternalServerError)?
+        if users_tab {
+            (
+                Vec::new(),
+                false,
+                db::stored_users(&db).map_err(actix_web::error::ErrorInternalServerError)?,
+            )
+        } else {
+            let (conversations, has_more) = db::stored_conversations(&db, &user_id, page)
+                .map_err(actix_web::error::ErrorInternalServerError)?;
+            (conversations, has_more, Vec::new())
+        }
     };
     let body = html! {
         div class="page-head" {
             div class="page-title" {
                 p class="eyebrow" { "DATABASE INSPECTOR" }
-                h1 { "AI conversations" }
+                h1 { @if users_tab { "Manage users" } @else { "AI conversations" } }
             }
         }
-        p class="page-meta" { "Your saved chat transcripts, newest activity first." }
-        div class="debug-table-wrap" {
-            table class="debug-table" {
-                thead { tr { th { "Conversation" } th { "Messages" } th { "Created" } th { "Updated" } } }
-                tbody id="conversation-rows" {
-                    (conversation_rows(&conversations, page, has_more))
+        @if admin {
+            nav class="debug-tabs" aria-label="Debug sections" {
+                a class=(if users_tab { "debug-tab" } else { "debug-tab is-active" }) href="/debug" { "Conversations" }
+                a class=(if users_tab { "debug-tab is-active" } else { "debug-tab" }) href="/debug?tab=users" { "Users" }
+            }
+        }
+        @if users_tab {
+            p class="page-meta" { "Manage accounts on this instance. Removing an account also deletes its saved conversations." }
+            @match query.notice.as_deref() {
+                Some("password-reset") => p class="debug-notice" role="status" { "Password updated." },
+                Some("user-removed") => p class="debug-notice" role="status" { "User and saved conversations removed." },
+                _ => {},
+            }
+            div class="debug-table-wrap" {
+                table class="debug-table user-table" {
+                    thead { tr { th { "Username" } th { "Email" } th { "Created" } th { "Reset password" } th { "Account" } } }
+                    tbody { (user_rows(&users, state.config.admin_username.as_deref(), &user_id)) }
+                }
+            }
+        } @else {
+            p class="page-meta" { "Your saved chat transcripts, newest activity first." }
+            div class="debug-table-wrap" {
+                table class="debug-table" {
+                    thead { tr { th { "Conversation" } th { "Messages" } th { "Created" } th { "Updated" } } }
+                    tbody id="conversation-rows" {
+                        (conversation_rows(&conversations, page, has_more))
+                    }
                 }
             }
         }
     };
-    Ok(layout("AI conversation debug", body, true))
+    Ok(layout(
+        if users_tab {
+            "Manage users"
+        } else {
+            "AI conversation debug"
+        },
+        body,
+        true,
+    ))
 }
 
 /// The htmx fragment appended when the inspector scrolls into more rows.
@@ -343,7 +396,7 @@ pub async fn debug_conversations_page(
     identity: Option<Identity>,
     query: web::Query<PageQuery>,
 ) -> Result<HttpResponse, Error> {
-    let Some(user_id) = current_user(identity.as_ref()) else {
+    let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(HttpResponse::Unauthorized().finish());
     };
     let page = query.page.unwrap_or(1).max(1);
@@ -355,6 +408,36 @@ pub async fn debug_conversations_page(
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
         .body(conversation_rows(&conversations, page, has_more).into_string()))
+}
+
+fn user_rows(users: &[StoredUser], admin_username: Option<&str>, current_user_id: &str) -> Markup {
+    html! {
+        @for user in users {
+            tr {
+                td class="user-name" { (user.username) }
+                td { (user.email.as_deref().filter(|email| !email.is_empty()).unwrap_or("—")) }
+                td { (user.created_at) }
+                td {
+                    form class="user-password-form" method="post" action=(format!("/debug/users/{}/password", user.id)) {
+                        input class="input" type="password" name="password" placeholder="New password" minlength="8" maxlength="1024" autocomplete="new-password" aria-label=(format!("New password for {}", user.username)) required;
+                        button class="btn btn-outline btn-sm" type="submit" { "Reset" }
+                    }
+                }
+                td {
+                    @if admin_username != Some(user.username.as_str()) && user.id != current_user_id {
+                        form method="post" action=(format!("/debug/users/{}/delete", user.id)) onsubmit="return confirm('Remove this user and their saved conversations?');" {
+                            button class="btn btn-danger btn-sm" type="submit" { "Remove" }
+                        }
+                    } @else {
+                        span class="user-protected" { "Admin" }
+                    }
+                }
+            }
+        }
+        @if users.is_empty() {
+            tr class="debug-empty" { td colspan="5" { "No accounts were found." } }
+        }
+    }
 }
 
 fn conversation_rows(conversations: &[StoredConversation], page: usize, has_more: bool) -> Markup {

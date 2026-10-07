@@ -834,6 +834,86 @@ h3,
   box-shadow: var(--paper-shadow);
 }
 
+.debug-tabs {
+  display: flex;
+  gap: 0.35rem;
+  margin: 0 0 1.25rem;
+  border-bottom: 1px solid #d1c8b5;
+}
+
+.debug-tab {
+  padding: 0.65rem 0.9rem;
+  border-bottom: 3px solid transparent;
+  color: #68766d;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.debug-tab:hover,
+.debug-tab.is-active {
+  color: #397f91;
+}
+
+.debug-tab.is-active {
+  border-bottom-color: #438ea1;
+}
+
+.debug-notice {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #b6cdb0;
+  border-radius: 0.55rem;
+  background: #edf4eb;
+  color: #46643f;
+  font-size: 0.86rem;
+}
+
+.user-table {
+  min-width: 58rem;
+}
+
+.user-name {
+  color: #314949 !important;
+  font-weight: 700;
+}
+
+.user-password-form {
+  display: flex;
+  min-width: 18rem;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.user-password-form .input {
+  min-height: 2.3rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+}
+
+.btn-sm {
+  min-height: 2.3rem;
+  padding: 0.4rem 0.7rem;
+  font-size: 0.78rem;
+}
+
+.btn-danger {
+  border: 1px solid #d9afa4;
+  background: #fff8f4;
+  color: #9d493b;
+}
+
+.btn-danger:hover {
+  border-color: #bd7667;
+  background: #f9e9e3;
+}
+
+.user-protected {
+  color: #788276;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .debug-table {
   width: 100%;
   border-collapse: collapse;

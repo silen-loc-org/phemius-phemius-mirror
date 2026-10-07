@@ -26,6 +26,14 @@ pub struct StoredConversation {
     pub updated_at: String,
 }
 
+/// An account shown in the admin user manager.
+pub struct StoredUser {
+    pub id: String,
+    pub username: String,
+    pub email: Option<String>,
+    pub created_at: String,
+}
+
 /// A conversion left unfinished by an earlier instance, resumed on startup.
 pub type PendingAudio = (String, String, String, String, String, String, Vec<u8>);
 
@@ -40,6 +48,7 @@ pub type PendingAudio = (String, String, String, String, String, String, Vec<u8>
 pub struct LazyDatabase {
     path: String,
     reset_db: bool,
+    admin_username: Option<String>,
     connection: OnceLock<Mutex<Connection>>,
     /// Serializes the one-time open so concurrent first requests share a
     /// single attempt instead of racing on the database file.
@@ -47,10 +56,11 @@ pub struct LazyDatabase {
 }
 
 impl LazyDatabase {
-    pub fn new(path: String, reset_db: bool) -> Self {
+    pub fn new(path: String, reset_db: bool, admin_username: Option<String>) -> Self {
         Self {
             path,
             reset_db,
+            admin_username,
             connection: OnceLock::new(),
             opening: Mutex::new(()),
         }
@@ -68,7 +78,7 @@ impl LazyDatabase {
         if self.connection.get().is_some() {
             return Ok(());
         }
-        match open_database(&self.path, self.reset_db) {
+        match open_database(&self.path, self.reset_db, self.admin_username.as_deref()) {
             Ok(connection) => {
                 log::info!("Opened DuckDB at {}", self.path);
                 let _ = self.connection.set(Mutex::new(connection));
@@ -109,15 +119,20 @@ impl LazyDatabase {
 /// once per process. A lock conflict is reported to the caller instead of being
 /// waited out: the HTTP server is already listening, so the next request can
 /// succeed once the other instance has released the file.
-pub fn open_database(path: &str, reset_db: bool) -> Result<Connection> {
+pub fn open_database(
+    path: &str,
+    reset_db: bool,
+    admin_username: Option<&str>,
+) -> Result<Connection> {
     if reset_db && std::path::Path::new(path).exists() {
         std::fs::remove_file(path).with_context(|| format!("removing database at {path}"))?;
     }
     let connection = Connection::open(path).with_context(|| format!("opening DuckDB at {path}"))?;
     migrate(&connection)?;
     if reset_db {
-        seed_admin(&connection)?;
-        log::info!("Seeded admin account; log in with username 'admin' and password 'admin'");
+        let username = admin_username.unwrap_or("admin");
+        seed_admin(&connection, username)?;
+        log::info!("Seeded admin account; log in with username '{username}' and password 'admin'");
     }
     Ok(connection)
 }
@@ -138,7 +153,8 @@ fn migrate(connection: &Connection) -> Result<()> {
         );
         CREATE TABLE IF NOT EXISTS invites (
             token VARCHAR PRIMARY KEY,
-            created_at VARCHAR NOT NULL
+            created_at VARCHAR NOT NULL,
+            expires_at VARCHAR
         );
         CREATE TABLE IF NOT EXISTS ai_conversations (
             id VARCHAR PRIMARY KEY,
@@ -162,6 +178,9 @@ fn migrate(connection: &Connection) -> Result<()> {
             status VARCHAR NOT NULL DEFAULT 'ready'
         );",
     )?;
+    // Existing databases have invites without an expiration timestamp. They
+    // are treated as expired, while newly generated invitations get a deadline.
+    let _ = connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", []);
     let legacy_mp3_rows = connection
         .query_row(
             "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'mime_type'",
@@ -184,13 +203,13 @@ fn migrate(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Creates the default `admin` account used by `RESET_DB` instances.
-pub fn seed_admin(db: &Connection) -> Result<()> {
+/// Creates the configured admin account used by `RESET_DB` instances.
+pub fn seed_admin(db: &Connection, username: &str) -> Result<()> {
     db.execute(
         "INSERT INTO users (id,username,email,password_hash,created_at) VALUES (?,?,?,?,?)",
         params![
             Uuid::new_v4().to_string(),
-            "admin",
+            username,
             Option::<String>::None,
             password_hash("admin")?,
             chrono::Utc::now().to_rfc3339()
@@ -289,6 +308,21 @@ pub fn stored_conversations(
     Ok((conversations, has_more))
 }
 
+/// Lists accounts for the admin user manager, oldest first.
+pub fn stored_users(db: &Connection) -> Result<Vec<StoredUser>> {
+    let mut stmt =
+        db.prepare("SELECT id,username,email,created_at FROM users ORDER BY created_at,id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(StoredUser {
+            id: row.get(0)?,
+            username: row.get(1)?,
+            email: row.get(2)?,
+            created_at: row.get(3)?,
+        })
+    })?;
+    rows.collect::<duckdb::Result<Vec<_>>>().map_err(Into::into)
+}
+
 /// Loads conversions that have not been stored yet, so they can be resumed.
 pub fn pending_legacy_audio(db: &Connection) -> Result<Vec<PendingAudio>> {
     let mut stmt = db.prepare(
@@ -314,7 +348,7 @@ mod tests {
 
     #[test]
     fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
-        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
         db.execute(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
              VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -340,7 +374,7 @@ mod tests {
 
     #[test]
     fn conversations_persist_and_are_paged_per_user() {
-        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
         let messages =
             r#"[{"role":"user","content":"Hello"},{"role":"assistant","content":"Hi there"}]"#;
         for index in 0..=CONVERSATION_PAGE_SIZE {
@@ -381,7 +415,7 @@ mod tests {
 
     #[test]
     fn conversations_cannot_be_overwritten_across_users() {
-        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
         save_conversation(&db, "user-1", "shared-id", "test-model", "[]").expect("save owner");
         assert!(
             save_conversation(&db, "user-2", "shared-id", "test-model", "[]").is_err(),
@@ -391,7 +425,7 @@ mod tests {
 
     #[test]
     fn recovery_queries_handle_blob_audio() {
-        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
         db.execute_batch(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
              VALUES ('pending-with-audio','Title','Artist','','','',X'0102','user-1','2026-01-01','processing'),
@@ -422,7 +456,7 @@ mod tests {
     fn lazy_database_defers_open_until_first_use_and_opens_only_once() {
         let path = std::env::temp_dir().join(format!("phemius-lazy-{}.duckdb", Uuid::new_v4()));
         let path = path.to_string_lossy().into_owned();
-        let lazy = LazyDatabase::new(path.clone(), false);
+        let lazy = LazyDatabase::new(path.clone(), false, None);
 
         // Nothing is created before the first call: startup never blocks on DuckDB.
         assert!(!std::path::Path::new(&path).exists());
@@ -465,8 +499,8 @@ mod tests {
 
     #[test]
     fn reset_seed_creates_admin_with_hashed_password() {
-        let db = open_database(":memory:", false).expect("initialize in-memory DuckDB");
-        seed_admin(&db).expect("seed admin");
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+        seed_admin(&db, "admin").expect("seed admin");
 
         let (username, hash) = db
             .query_row("SELECT username,password_hash FROM users", [], |row| {
@@ -476,5 +510,32 @@ mod tests {
         assert_eq!(username, "admin");
         assert!(crate::auth::verify_password("admin", &hash));
         assert!(!crate::auth::verify_password("wrong password", &hash));
+    }
+
+    #[test]
+    fn invitation_tokens_are_valid_only_before_their_expiration() {
+        let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+        let now = chrono::Utc::now();
+        db.execute(
+            "INSERT INTO invites (token,created_at,expires_at) VALUES (?,?,?),(?,?,?)",
+            params![
+                "expired",
+                now.to_rfc3339(),
+                (now - chrono::Duration::seconds(1)).to_rfc3339(),
+                "active",
+                now.to_rfc3339(),
+                (now + chrono::Duration::days(1)).to_rfc3339(),
+            ],
+        )
+        .expect("insert test invitations");
+
+        let valid: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM invites WHERE expires_at::TIMESTAMPTZ > current_timestamp",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count valid invitations");
+        assert_eq!(valid, 1);
     }
 }
