@@ -200,37 +200,28 @@ pub async fn signup_page(
     let user_count: i64 = db
         .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
         .map_err(actix_web::error::ErrorInternalServerError)?;
-    let first_admin = user_count == 0;
-    let signup_form_action = if first_admin {
-        "/auth/signup".to_string()
-    } else {
-        format!(
-            "/auth/signup{}",
-            query
-                .invite
-                .as_deref()
-                .map(|invite| format!("?invite={invite}"))
-                .unwrap_or_default()
-        )
-    };
-    let configured_admin = state.config.admin_username.as_deref().unwrap_or_default();
+    let first_user = user_count == 0;
+    let signup_form_action = format!(
+        "/auth/signup{}",
+        query
+            .invite
+            .as_deref()
+            .map(|invite| format!("?invite={invite}"))
+            .unwrap_or_default()
+    );
     let body = html! {
         section class="card max-w-sm mx-auto" {
             div class="card-body gap-4" {
                 p class="eyebrow" { "JOIN THE COLLECTION" }
-                h1 class="card-title" { @if first_admin { "Set up the admin account" } @else { "Create your account" } }
-                @if first_admin {
-                    p class="opacity-70" { "This instance has no accounts yet. Create the configured admin account to get started." }
+                h1 class="card-title" { "Create your account" }
+                @if first_user {
+                    p class="opacity-70" { "This instance has no accounts yet. A valid invitation is required to create the first account." }
                 } @else {
                     p class="opacity-70" { "An invitation from an admin is needed to join this private library." }
                 }
                 form class="stack-form" method="post" action=(signup_form_action) {
-                    @if first_admin {
-                        div class="field" { label for="username" { "Admin username" } input class="input" id="username" name="username" value=(configured_admin) readonly required; }
-                    } @else {
-                        div class="field" { label for="invite" { "Invitation code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
-                        div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" required; }
-                    }
+                    div class="field" { label for="username" { "Username" } input class="input" id="username" name="username" minlength="3" maxlength="32" autocomplete="username" required; }
+                    div class="field" { label for="invite" { "Invitation code" } input class="input" id="invite" name="invite" value=(query.invite.as_deref().unwrap_or("")) required; }
                     div class="field" { label for="email" { "Email (optional)" } input class="input" id="email" name="email" type="email"; }
                     div class="field" { label for="password" { "Password" } input class="input" id="password" name="password" type="password" minlength="8" required; }
                     div class="form-actions" { button class="btn btn-primary" type="submit" { "Create account" } }
@@ -263,26 +254,14 @@ pub async fn signup(
     let tx = db
         .transaction()
         .map_err(actix_web::error::ErrorInternalServerError)?;
-    let user_count: i64 = tx
-        .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
-        .map_err(actix_web::error::ErrorInternalServerError)?;
-    let is_first_admin = user_count == 0
-        && state
-            .config
-            .admin_username
-            .as_deref()
-            .is_some_and(|admin| admin == form.username.trim());
-    let valid_invite = if is_first_admin {
-        true
-    } else {
-        tx.query_row(
+    let valid_invite = tx
+        .query_row(
             "SELECT COUNT(*) FROM invites WHERE token = ? AND expires_at::TIMESTAMPTZ > current_timestamp",
             [invite],
             |row| row.get::<_, i64>(0),
         )
         .map_err(actix_web::error::ErrorInternalServerError)?
-            > 0
-    };
+        > 0;
     if !valid_invite {
         return Ok(HttpResponse::BadRequest()
             .body("That invitation is invalid, expired, or already used."));
@@ -305,10 +284,8 @@ pub async fn signup(
         log::debug!("Signup insert rejected: {error}");
         return Ok(HttpResponse::Conflict().body("That username is already taken."));
     }
-    if !is_first_admin {
-        tx.execute("DELETE FROM invites WHERE token = ?", [invite])
-            .map_err(actix_web::error::ErrorInternalServerError)?;
-    }
+    tx.execute("DELETE FROM invites WHERE token = ?", [invite])
+        .map_err(actix_web::error::ErrorInternalServerError)?;
     tx.commit()
         .map_err(actix_web::error::ErrorInternalServerError)?;
     Ok(HttpResponse::SeeOther()
