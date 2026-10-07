@@ -19,7 +19,7 @@ pub use guest::{create_guest_invite, guest_claim, guest_login_page};
 pub use invites::{create_invite, invite_page};
 pub use password::{login, login_page, password_hash};
 pub use registration::{signup, signup_page};
-pub use session::{active_user, current_user, is_admin, logout};
+pub use session::{active_user, current_user, is_admin, is_guest, logout};
 pub use users::{remove_user, reset_user_password};
 
 #[cfg(test)]

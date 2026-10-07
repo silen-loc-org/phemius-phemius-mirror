@@ -38,8 +38,31 @@ pub struct ConvertedSong {
 /// Fields already filled in on `form` win over the tags found in the source
 /// file, so a user-supplied title is never overwritten by stale embedded
 /// metadata. Source tags are preserved for keys Phemius does not map.
-#[allow(clippy::too_many_lines)]
 pub fn convert_to_flac(source: &[u8], form: TrackMetadata) -> Result<ConvertedSong> {
+    let mut metadata = form;
+    let decoded = decode_audio(source, &mut metadata)?;
+    let flac = encode_flac(&decoded)?;
+    let tagged_flac = write_metadata(&flac, decoded.source_tags, &metadata)?;
+
+    Ok(ConvertedSong {
+        flac: tagged_flac,
+        title: metadata.title,
+        artist: metadata.artist,
+        album: metadata.album,
+        year: metadata.year,
+        genre: metadata.genre,
+    })
+}
+
+struct DecodedAudio {
+    samples: Vec<i32>,
+    sample_rate: u32,
+    channels: usize,
+    source_tags: Vec<(String, String)>,
+}
+
+/// Decodes the source and fills blank metadata fields from its tags.
+fn decode_audio(source: &[u8], metadata: &mut TrackMetadata) -> Result<DecodedAudio> {
     let media = MediaSourceStream::new(
         Box::new(Cursor::new(source.to_vec())),
         MediaSourceStreamOptions::default(),
@@ -57,7 +80,6 @@ pub fn convert_to_flac(source: &[u8], form: TrackMetadata) -> Result<ConvertedSo
         .ok_or_else(|| anyhow!("audio file has no audio track"))?;
     let track_id = track.id;
     let params = track.codec_params.clone();
-    let mut metadata = form;
     let mut source_tags = Vec::new();
     if let Some(revision) = format.metadata().skip_to_latest() {
         for tag in revision.tags() {
@@ -133,22 +155,46 @@ pub fn convert_to_flac(source: &[u8], form: TrackMetadata) -> Result<ConvertedSo
     let sample_rate =
         sample_rate.ok_or_else(|| anyhow!("audio file contains no decodable samples"))?;
     let channels = channels.ok_or_else(|| anyhow!("audio file contains no channels"))?;
+    Ok(DecodedAudio {
+        samples,
+        sample_rate,
+        channels,
+        source_tags,
+    })
+}
+
+/// Encodes decoded PCM as a valid FLAC stream.
+fn encode_flac(decoded: &DecodedAudio) -> Result<Vec<u8>> {
     let config = flacenc::config::Encoder::default()
         .into_verified()
         .map_err(|(_, error)| anyhow!("invalid FLAC encoder configuration: {error}"))?;
-    let pcm = MemSource::from_samples(&samples, channels, 24, sample_rate as usize);
+    let pcm = MemSource::from_samples(
+        &decoded.samples,
+        decoded.channels,
+        24,
+        decoded.sample_rate as usize,
+    );
     let stream = flacenc::encode_with_fixed_block_size(&config, pcm, config.block_size)
         .map_err(|error| anyhow!("FLAC encoding failed: {error}"))?;
     let mut sink = ByteSink::new();
     stream
         .write(&mut sink)
         .map_err(|error| anyhow!("FLAC stream serialization failed: {error}"))?;
-    let mut flac = sink.into_inner();
+    let flac = sink.into_inner();
     if flac.is_empty() || !flac.starts_with(b"fLaC") {
         return Err(anyhow!("FLAC encoder returned an invalid stream"));
     }
-    let original_metadata_end = flac_metadata_end(&flac)?;
-    let mut tag = FlacTag::read_from(&mut Cursor::new(flac.as_slice()))?;
+    Ok(flac)
+}
+
+/// Preserves source tags while replacing mapped fields with the final metadata.
+fn write_metadata(
+    flac: &[u8],
+    source_tags: Vec<(String, String)>,
+    metadata: &TrackMetadata,
+) -> Result<Vec<u8>> {
+    let original_metadata_end = flac_metadata_end(flac)?;
+    let mut tag = FlacTag::read_from(&mut Cursor::new(flac))?;
     for (key, value) in source_tags {
         tag.set_vorbis(key, vec![value]);
     }
@@ -169,15 +215,7 @@ pub fn convert_to_flac(source: &[u8], form: TrackMetadata) -> Result<ConvertedSo
         return Err(anyhow!("invalid FLAC metadata length"));
     }
     tagged.extend_from_slice(&flac[original_metadata_end..]);
-    flac.clear();
-    Ok(ConvertedSong {
-        flac: tagged,
-        title: metadata.title,
-        artist: metadata.artist,
-        album: metadata.album,
-        year: metadata.year,
-        genre: metadata.genre,
-    })
+    Ok(tagged)
 }
 
 /// Returns the offset of the audio frames, i.e. the end of the metadata blocks.

@@ -3,4 +3,4 @@
 mod sandbox;
 mod sqlguard;
 
-pub use sandbox::{query_songs, songs_schema};
+pub use sandbox::{AgentSongCache, query_songs, songs_schema};

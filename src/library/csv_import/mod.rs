@@ -1,5 +1,6 @@
 use crate::{
-    auth::active_user,
+    auth::{active_user, is_guest},
+    db,
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -32,6 +33,9 @@ pub async fn csv_import(
     let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(csv_message("Please sign in before importing songs.", true));
     };
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().body("Guest accounts cannot add or edit songs."));
+    }
 
     let upload = match read_csv_upload(multipart).await {
         Ok(upload) => upload,
@@ -170,11 +174,12 @@ fn import_csv_songs(
         .map_err(actix_web::error::ErrorInternalServerError)?;
     let uploaded_at = chrono::Utc::now().to_rfc3339();
     for song in &songs {
+        let song_id = Uuid::new_v4().to_string();
         transaction
             .execute(
                 "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?, ?,X'',?,?, 'ready')",
                 params![
-                    Uuid::new_v4().to_string(),
+                    song_id,
                     song.title,
                     song.artist,
                     song.album,
@@ -184,6 +189,8 @@ fn import_csv_songs(
                     uploaded_at,
                 ],
             )
+            .map_err(actix_web::error::ErrorInternalServerError)?;
+        db::record_agent_song_change(&transaction, &song_id)
             .map_err(actix_web::error::ErrorInternalServerError)?;
     }
     transaction

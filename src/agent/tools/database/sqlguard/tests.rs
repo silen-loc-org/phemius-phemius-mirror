@@ -11,12 +11,9 @@ fn queries_against_the_music_table_pass() {
         "SELECT * EXCLUDE (genre) FROM songs",
         "SELECT genre, count(*) FROM songs GROUP BY ALL",
         "SELECT count(*) FILTER (WHERE genre = 'Jazz') FROM songs",
-        "SELECT * FROM duckdb_columns()",
         "SELECT * FROM generate_series(1, 3)",
         "EXPLAIN SELECT * FROM songs",
         "EXPLAIN ANALYZE SELECT * FROM songs",
-        "DESCRIBE songs",
-        "SHOW TABLES",
         "SELECT 1;",
     ];
     for sql in allowed {
@@ -55,6 +52,11 @@ fn statements_that_change_data_are_refused() {
         "LOAD httpfs",
         "DETACH other",
         "PREPARE p AS SELECT 1",
+        "SELECT * FROM users",
+        "SELECT song_id FROM _agent_song_base",
+        "SELECT * FROM duckdb_tables()",
+        "SHOW TABLES",
+        "DESCRIBE songs",
     ] {
         assert!(guard_read_only_sql(sql).is_err(), "{sql} should be refused");
     }

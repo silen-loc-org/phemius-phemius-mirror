@@ -1,6 +1,7 @@
 use super::metadata::parse_year;
 use crate::{
-    auth::active_user,
+    auth::{active_user, is_admin, is_guest},
+    db,
     state::{AppState, database},
     views::layout,
     youtube::{self, YouTubeLinkError},
@@ -37,6 +38,10 @@ pub async fn new_song_page(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().body("Guest accounts cannot add or edit songs."));
+    }
+    let admin = is_admin(&state, identity.as_ref())?;
     let body = html! {
         section class="card card-border song-form-card mx-auto" {
             div class="card-body gap-4" {
@@ -86,7 +91,7 @@ pub async fn new_song_page(
             }
         }
     };
-    Ok(layout("Add a song", body, true))
+    Ok(layout("Add a song", &body, true, admin, true))
 }
 
 /// Looks up metadata for one `YouTube` video. Playlist parameters are ignored
@@ -99,6 +104,11 @@ pub async fn youtube_metadata(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
             "error": "Sign in to look up YouTube metadata."
+        })));
+    }
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Guest accounts cannot add or edit songs."
         })));
     }
     if request.url.len() > 2_048 {
@@ -144,6 +154,10 @@ pub async fn edit_song_page(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().body("Guest accounts cannot add or edit songs."));
+    }
+    let admin = is_admin(&state, identity.as_ref())?;
     let song = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
@@ -196,7 +210,7 @@ pub async fn edit_song_page(
             }
         }
     };
-    Ok(layout("Edit song", body, true))
+    Ok(layout("Edit song", &body, true, admin, true))
 }
 
 pub async fn update_song(
@@ -210,6 +224,9 @@ pub async fn update_song(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().body("Guest accounts cannot add or edit songs."));
+    }
     if form.title.trim().is_empty() || form.artist.trim().is_empty() {
         return Ok(HttpResponse::BadRequest().body("Provide a title and artist."));
     }
@@ -218,8 +235,11 @@ pub async fn update_song(
             HttpResponse::BadRequest().body("Year must be a number between -32768 and 32767.")
         );
     };
-    let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-    let updated = db
+    let mut db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let tx = db
+        .transaction()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    let updated = tx
         .execute(
             "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=? WHERE id=? AND status='ready'",
             params![
@@ -235,6 +255,10 @@ pub async fn update_song(
     if updated == 0 {
         return Ok(HttpResponse::NotFound().finish());
     }
+    db::record_agent_song_change(&tx, path.as_str())
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    tx.commit()
+        .map_err(actix_web::error::ErrorInternalServerError)?;
     Ok(HttpResponse::SeeOther()
         .insert_header((header::LOCATION, "/library"))
         .finish())

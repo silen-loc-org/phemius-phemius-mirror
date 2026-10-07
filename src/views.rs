@@ -3,18 +3,28 @@ use actix_web::HttpResponse;
 use maud::{DOCTYPE, Markup, html};
 
 /// Wraps page content in the site shell as an HTML response.
-#[allow(clippy::needless_pass_by_value)]
-pub fn layout(title: &str, body: Markup, logged_in: bool) -> HttpResponse {
+pub fn layout(
+    title: &str,
+    body: &Markup,
+    logged_in: bool,
+    is_admin: bool,
+    can_edit_songs: bool,
+) -> HttpResponse {
     HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
-        .body(layout_markup(title, &body, logged_in).into_string())
+        .body(layout_markup(title, body, logged_in, is_admin, can_edit_songs).into_string())
 }
 
 /// The site shell: document head, asset links, header navigation, and page slot.
 ///
 /// Asset URLs carry the app version so a new release busts browser caches.
-#[allow(clippy::needless_pass_by_value)]
-pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
+pub fn layout_markup(
+    title: &str,
+    body: &Markup,
+    logged_in: bool,
+    is_admin: bool,
+    can_edit_songs: bool,
+) -> Markup {
     html! {
         (DOCTYPE)
         html lang="en" data-theme="scholastic" {
@@ -45,8 +55,12 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                                     li { a href="/" { "Chat" } }
                                     li { a href="/library" { "Library" } }
                                     li { a href="/docs" { "Docs" } }
-                                    li { a class="nav-add" href="/songs/new" { "+ Add music" } }
-                                    li { a href="/debug" { "Debug" } }
+                                    @if can_edit_songs {
+                                        li { a class="nav-add" href="/songs/new" { "+ Add music" } }
+                                    }
+                                    @if is_admin {
+                                        li { a href="/debug" { "Debug" } }
+                                    }
                                     li {
                                         form class="account" method="post" action="/auth/logout" {
                                             button class="btn btn-ghost btn-sm" type="submit" { "Log out" }
@@ -62,5 +76,29 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                 main class="page-shell" { (body) }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_navigation_is_admin_only() {
+        let body = html! { p { "Page" } };
+
+        let member_page = layout_markup("Page", &body, true, false, true).into_string();
+        let admin_page = layout_markup("Page", &body, true, true, true).into_string();
+
+        assert!(!member_page.contains("href=\"/debug\""));
+        assert!(admin_page.contains("href=\"/debug\""));
+    }
+
+    #[test]
+    fn add_music_navigation_is_hidden_for_guests() {
+        let body = html! { p { "Page" } };
+        let guest_page = layout_markup("Page", &body, true, false, false).into_string();
+
+        assert!(!guest_page.contains("href=\"/songs/new\""));
     }
 }

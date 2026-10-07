@@ -31,23 +31,31 @@ pub async fn debug_page(
             .finish());
     };
     let admin = is_admin(&state, identity.as_ref())?;
-    let users_tab = query.tab.as_deref() == Some("users");
-    if users_tab && !admin {
+    if !admin {
         return Ok(HttpResponse::Forbidden().finish());
     }
+    let users_tab = query.tab.as_deref() == Some("users");
     let page = query.page.unwrap_or(1).max(1);
-    let (conversations, has_more, users) = {
+    let (conversations, has_more, users, song_storage_usage) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         if users_tab {
             (
                 Vec::new(),
                 false,
                 db::stored_users(&db).map_err(actix_web::error::ErrorInternalServerError)?,
+                None,
             )
         } else {
             let (conversations, has_more) = db::stored_conversations(&db, &user_id, page)
                 .map_err(actix_web::error::ErrorInternalServerError)?;
-            (conversations, has_more, Vec::new())
+            let song_storage_usage =
+                db::song_storage_usage(&db).map_err(actix_web::error::ErrorInternalServerError)?;
+            (
+                conversations,
+                has_more,
+                Vec::new(),
+                Some(song_storage_usage),
+            )
         }
     };
     let body = html! {
@@ -79,6 +87,9 @@ pub async fn debug_page(
             }
         } @else {
             p class="page-meta" { "Your saved chat transcripts, newest activity first." }
+            @if let Some(usage) = &song_storage_usage {
+                (song_storage_stats(usage))
+            }
             div class="debug-table-wrap" {
                 table class="table table-sm debug-table" {
                     thead { tr { th { "Conversation" } th { "Messages" } th { "Created" } th { "Updated" } } }
@@ -95,9 +106,50 @@ pub async fn debug_page(
         } else {
             "AI conversation debug"
         },
-        body,
+        &body,
+        true,
+        true,
         true,
     ))
+}
+
+fn song_storage_stats(usage: &db::SongStorageUsage) -> Markup {
+    let audio_bytes = u128::try_from(usage.audio_bytes).unwrap_or_default();
+    let metadata_bytes = u128::try_from(usage.metadata_bytes).unwrap_or_default();
+    let total_bytes = audio_bytes.saturating_add(metadata_bytes);
+    html! {
+        div class="stats stats-vertical sm:stats-horizontal debug-song-storage" aria-label="Song storage" {
+            div class="stat" {
+                div class="stat-title" { "Audio" }
+                div class="stat-value" { (format_bytes(audio_bytes, 1_000_000, 2)) " MB" }
+                div class="stat-desc" { (format_bytes(audio_bytes, 1_000_000_000, 6)) " GB" }
+            }
+            div class="stat" {
+                div class="stat-title" { "Track metadata" }
+                div class="stat-value" { (format_bytes(metadata_bytes, 1_000_000, 2)) " MB" }
+                div class="stat-desc" {
+                    (format_bytes(metadata_bytes, 1_000_000_000, 6)) " GB · title, artist, album, year, genre"
+                }
+            }
+            div class="stat" {
+                div class="stat-title" { "Total" }
+                div class="stat-value" { (format_bytes(total_bytes, 1_000_000, 2)) " MB" }
+                div class="stat-desc" {
+                    (format_bytes(total_bytes, 1_000_000_000, 6)) " GB · " (usage.song_count) " tracks"
+                }
+            }
+        }
+    }
+}
+
+/// Formats decimal storage units without a lossy integer-to-float conversion.
+fn format_bytes(bytes: u128, divisor: u128, precision: u32) -> String {
+    let scale = 10_u128.pow(precision);
+    let rounded = bytes.saturating_mul(scale).saturating_add(divisor / 2) / divisor;
+    let whole = rounded / scale;
+    let fraction = rounded % scale;
+    let width = usize::try_from(precision).unwrap_or_default();
+    format!("{whole}.{fraction:0width$}")
 }
 
 /// The htmx fragment appended when the inspector scrolls into more rows.
@@ -109,6 +161,9 @@ pub async fn debug_conversations_page(
     let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(HttpResponse::Unauthorized().finish());
     };
+    if !is_admin(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().finish());
+    }
     let page = query.page.unwrap_or(1).max(1);
     let (conversations, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;

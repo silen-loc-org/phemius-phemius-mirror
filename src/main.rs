@@ -28,8 +28,12 @@ mod views;
 mod youtube;
 
 use crate::{
-    agent::InferenceClient, config::SESSION_COOKIE_NAME, db::LazyDatabase, songs::MAX_AUDIO_SIZE,
-    state::AppState, youtube::YouTubeClient,
+    agent::{InferenceClient, tools::AgentSongCache},
+    config::SESSION_COOKIE_NAME,
+    db::LazyDatabase,
+    songs::MAX_AUDIO_SIZE,
+    state::AppState,
+    youtube::YouTubeClient,
 };
 use actix_identity::{Identity, IdentityMiddleware};
 use actix_session::{SessionMiddleware, storage::CookieSessionStore};
@@ -57,6 +61,7 @@ async fn main() -> std::io::Result<()> {
     let config = config::from_env().expect("valid application configuration");
     let port = config.port;
     let state = Data::new(AppState {
+        agent_song_cache: AgentSongCache::new(config.agent_cache_path.clone()),
         db: LazyDatabase::new(
             config.db_path.clone(),
             config.reset_db,
@@ -163,8 +168,16 @@ async fn home(state: Data<AppState>, identity: Option<Identity>) -> Result<HttpR
                 }
             }
         };
-        return Ok(views::layout("Your music library", body, false));
+        return Ok(views::layout(
+            "Your music library",
+            &body,
+            false,
+            false,
+            false,
+        ));
     }
+    let admin = auth::is_admin(&state, identity.as_ref())?;
+    let can_edit_songs = !auth::is_guest(&state, identity.as_ref())?;
     let body = chat::chat_page(state.inference.configured());
-    Ok(views::layout("Chat", body, true))
+    Ok(views::layout("Chat", &body, true, admin, can_edit_songs))
 }

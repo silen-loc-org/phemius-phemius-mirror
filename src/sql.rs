@@ -1,6 +1,11 @@
 //! A direct SQL workspace backed by the same guarded sandbox as the agent.
 
-use crate::{agent::tools::ToolCall, auth::active_user, state::AppState, views::layout};
+use crate::{
+    agent::tools::ToolCall,
+    auth::{active_user, is_admin, is_guest},
+    state::AppState,
+    views::layout,
+};
 use actix_identity::Identity;
 use actix_web::{
     Error, HttpRequest, HttpResponse,
@@ -30,7 +35,15 @@ pub async fn page(
             .finish());
     }
 
-    Ok(layout("SQL", sql_workspace(STARTER_QUERY, None), true))
+    let admin = is_admin(&state, identity.as_ref())?;
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    Ok(layout(
+        "SQL",
+        &sql_workspace(STARTER_QUERY, None),
+        true,
+        admin,
+        can_edit_songs,
+    ))
 }
 
 /// Executes a query through the agent's guarded, fresh in-memory sandbox.
@@ -45,6 +58,8 @@ pub async fn query(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    let admin = is_admin(&state, identity.as_ref())?;
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
 
     let sql = form.query.trim().to_string();
     let output = ToolCall::Query { sql: sql.clone() }.execute(&state).await;
@@ -56,7 +71,13 @@ pub async fn query(
             .body(results.into_string()));
     }
 
-    Ok(layout("SQL", sql_workspace(&sql, Some(results)), true))
+    Ok(layout(
+        "SQL",
+        &sql_workspace(&sql, Some(results)),
+        true,
+        admin,
+        can_edit_songs,
+    ))
 }
 
 fn sql_workspace(query: &str, results: Option<Markup>) -> Markup {
@@ -73,7 +94,7 @@ fn sql_workspace(query: &str, results: Option<Markup>) -> Markup {
                     div class="sql-empty" {
                         span class="chat-empty-mark" aria-hidden="true" { "SQL" }
                         h1 { "Query your library directly." }
-                        p { "Run read-only SQL against a temporary copy of ready-track metadata. Start with the songs table below." }
+                        p { "Run read-only SQL against the file-backed cache of ready-track metadata. Start with the songs table below." }
                     }
                 }
             }

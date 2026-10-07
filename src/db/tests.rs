@@ -45,6 +45,27 @@ fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
         search_songs_page(&db, "", 1).expect("list songs").0.len(),
         1
     );
+
+    let usage = song_storage_usage(&db).expect("measure song storage");
+    assert_eq!(usage.song_count, 1);
+    assert_eq!(usage.audio_bytes, 4);
+    assert_eq!(usage.metadata_bytes, 42);
+}
+
+#[test]
+fn song_storage_usage_counts_metadata_even_without_audio() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    db.execute(
+        "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+         VALUES ('empty','Empty','Artist','',NULL, '', X'', 'user-1', '2026-01-01', 'processing')",
+        [],
+    )
+    .expect("insert song without audio");
+
+    let usage = song_storage_usage(&db).expect("measure song storage");
+    assert_eq!(usage.song_count, 1);
+    assert_eq!(usage.audio_bytes, 0);
+    assert_eq!(usage.metadata_bytes, 11);
 }
 
 #[test]

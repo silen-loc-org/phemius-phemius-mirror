@@ -1,7 +1,16 @@
 use anyhow::Result;
-use duckdb::Connection;
+use duckdb::{Connection, params};
+use uuid::Uuid;
 
 pub fn migrate(connection: &Connection) -> Result<()> {
+    create_base_tables(connection)?;
+    create_agent_cache_tables(connection)?;
+    migrate_auth_schema(connection)?;
+    migrate_song_schema(connection)?;
+    Ok(())
+}
+
+fn create_base_tables(connection: &Connection) -> Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS users (
             id VARCHAR PRIMARY KEY,
@@ -43,6 +52,36 @@ pub fn migrate(connection: &Connection) -> Result<()> {
             status VARCHAR NOT NULL DEFAULT 'ready'
         );",
     )?;
+    Ok(())
+}
+
+fn create_agent_cache_tables(connection: &Connection) -> Result<()> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS agent_cache_revision (
+            id INTEGER PRIMARY KEY,
+            source_id VARCHAR NOT NULL,
+            revision BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS agent_song_changes (
+            song_id VARCHAR PRIMARY KEY,
+            revision BIGINT NOT NULL
+        );",
+    )?;
+    let source_rows: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM agent_cache_revision WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if source_rows == 0 {
+        connection.execute(
+            "INSERT INTO agent_cache_revision (id,source_id,revision) VALUES (1,?,0)",
+            params![Uuid::new_v4().to_string()],
+        )?;
+    }
+    Ok(())
+}
+
+fn migrate_auth_schema(connection: &Connection) -> Result<()> {
     // Existing databases have invites without an expiration timestamp. They
     // are treated as expired, while newly generated invitations get a deadline.
     let _ = connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", []);
@@ -59,6 +98,10 @@ pub fn migrate(connection: &Connection) -> Result<()> {
     if guest_invite_user_id {
         connection.execute_batch("ALTER TABLE guest_invites DROP COLUMN user_id")?;
     }
+    Ok(())
+}
+
+fn migrate_song_schema(connection: &Connection) -> Result<()> {
     let legacy_mp3_rows = connection
         .query_row(
             "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'mime_type'",

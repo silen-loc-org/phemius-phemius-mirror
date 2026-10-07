@@ -1,6 +1,6 @@
 use crate::{
     agent::inference::{self, ChatMessage, InferenceClient},
-    auth::active_user,
+    auth::{active_user, is_guest},
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -52,6 +52,13 @@ pub async fn suggest_genre(
         return Ok(genre_error_response(
             StatusCode::UNAUTHORIZED,
             "Please sign in before requesting a genre suggestion.",
+            htmx,
+        ));
+    }
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(genre_error_response(
+            StatusCode::FORBIDDEN,
+            "Guest accounts cannot add or edit songs.",
             htmx,
         ));
     }

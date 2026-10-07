@@ -72,7 +72,7 @@ pub async fn create_guest_invite(
             }
         }
     };
-    Ok(layout("Guest invite", body, true))
+    Ok(layout("Guest invite", &body, true, true, true))
 }
 
 /// Serves the QR landing page; its token is carried in the URL fragment so it
@@ -89,7 +89,7 @@ pub async fn guest_login_page() -> HttpResponse {
             }
         }
     };
-    let mut response = layout("Guest sign-in", body, false);
+    let mut response = layout("Guest sign-in", &body, false, false, false);
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         actix_web::http::header::HeaderValue::from_static("no-store"),

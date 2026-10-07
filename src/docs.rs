@@ -1,6 +1,9 @@
 //! Standalone documentation pages, separate from the chat and debug workspaces.
 
-use crate::{auth::active_user, views::layout};
+use crate::{
+    auth::{active_user, is_admin, is_guest},
+    views::layout,
+};
 use actix_identity::Identity;
 use actix_web::{Error, HttpResponse, http::header, web, web::Data};
 use maud::{Markup, PreEscaped, html};
@@ -22,6 +25,8 @@ pub async fn page(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    let admin = is_admin(&state, identity.as_ref())?;
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
 
     let about_tab = query.tab.as_deref() == Some("about");
     let title = if about_tab {
@@ -29,7 +34,13 @@ pub async fn page(
     } else {
         "Agent SQL documentation"
     };
-    Ok(layout(title, documentation_page(about_tab), true))
+    Ok(layout(
+        title,
+        &documentation_page(about_tab),
+        true,
+        admin,
+        can_edit_songs,
+    ))
 }
 
 fn documentation_page(about_tab: bool) -> Markup {

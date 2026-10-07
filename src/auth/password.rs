@@ -48,7 +48,7 @@ pub async fn login_page(state: web::Data<AppState>) -> HttpResponse {
             }
         }
     };
-    layout("Log in", body, false)
+    layout("Log in", &body, false, false, false)
 }
 
 fn login_form() -> Markup {
@@ -117,6 +117,8 @@ pub async fn login(
                     "That username and password didn’t match.",
                     invites_enabled(&state),
                 ),
+                false,
+                false,
                 false,
             )
             .into_string(),

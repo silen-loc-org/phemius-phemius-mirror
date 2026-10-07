@@ -1,5 +1,5 @@
 use crate::{
-    auth::active_user,
+    auth::{active_user, is_admin, is_guest},
     db::{self, Song},
     state::{AppState, database},
     views::layout,
@@ -44,6 +44,8 @@ pub async fn library(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let admin = is_admin(&state, identity.as_ref())?;
     let query = search_term(&req);
     let (songs, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
@@ -56,35 +58,39 @@ pub async fn library(
                 h1 { "Your library" }
             }
             div class="page-actions" {
-                details class="csv-import-disclosure" {
-                    summary class="btn btn-outline btn-sm" { "Import CSV" }
-                    section class="card card-border csv-import-card" aria-labelledby="csv-import-title" {
-                        div class="card-body gap-3" {
-                            div {
-                                h2 class="card-title" id="csv-import-title" { "Import songs from CSV" }
-                                p class="opacity-70" { "Choose a CSV file and preview the detected columns. Extra columns are ignored." }
-                            }
-                            @if !state.inference.configured() {
-                                div class="alert alert-warning" role="status" { "CSV column matching requires inference to be configured." }
-                            }
-                            form id="csv-import-form" hx-post="/songs/import" hx-target="#csv-import-preview" hx-swap="innerHTML" hx-encoding="multipart/form-data" hx-indicator="#csv-preview-loading" {
-                                div class="field" {
-                                    label class="label" for="csv-file" { "CSV file" }
-                                    input class="file-input file-input-sm" id="csv-file" type="file" name="csv_file" accept=".csv,text/csv" required;
-                                    p class="field-hint" { "Supports headered or headerless CSV files up to 5 MB." }
-                                }
-                                div class="form-actions" {
-                                    button class="btn btn-primary btn-sm" type="submit" disabled[!state.inference.configured()] {
-                                    span class="loading loading-spinner loading-xs htmx-indicator" id="csv-preview-loading" aria-hidden="true" {}
-                                        "Preview columns"
+                    @if can_edit_songs {
+                        details class="csv-import-disclosure" {
+                            summary class="btn btn-outline btn-sm" { "Import CSV" }
+                            section class="card card-border csv-import-card" aria-labelledby="csv-import-title" {
+                                div class="card-body gap-3" {
+                                    div {
+                                        h2 class="card-title" id="csv-import-title" { "Import songs from CSV" }
+                                        p class="opacity-70" { "Choose a CSV file and preview the detected columns. Extra columns are ignored." }
+                                    }
+                                    @if !state.inference.configured() {
+                                        div class="alert alert-warning" role="status" { "CSV column matching requires inference to be configured." }
+                                    }
+                                    form id="csv-import-form" hx-post="/songs/import" hx-target="#csv-import-preview" hx-swap="innerHTML" hx-encoding="multipart/form-data" hx-indicator="#csv-preview-loading" {
+                                        div class="field" {
+                                            label class="label" for="csv-file" { "CSV file" }
+                                            input class="file-input file-input-sm" id="csv-file" type="file" name="csv_file" accept=".csv,text/csv" required;
+                                            p class="field-hint" { "Supports headered or headerless CSV files up to 5 MB." }
+                                        }
+                                        div class="form-actions" {
+                                            button class="btn btn-primary btn-sm" type="submit" disabled[!state.inference.configured()] {
+                                            span class="loading loading-spinner loading-xs htmx-indicator" id="csv-preview-loading" aria-hidden="true" {}
+                                                "Preview columns"
+                                            }
+                                        }
+                                        div id="csv-import-preview" aria-live="polite" {}
                                     }
                                 }
-                                div id="csv-import-preview" aria-live="polite" {}
                             }
                         }
                     }
-                }
-                a class="btn btn-primary btn-sm" href="/songs/new" { "+ Add a song" }
+                    @if can_edit_songs {
+                        a class="btn btn-primary btn-sm" href="/songs/new" { "+ Add a song" }
+                    }
             }
         }
         form class="library-search join" method="get" action="/" {
@@ -92,10 +98,16 @@ pub async fn library(
             button class="btn btn-outline join-item" type="submit" { "Search" }
         }
         div id="library-results" aria-live="polite" {
-            (library_results(&songs, &query, has_more, 1))
+            (library_results(&songs, &query, has_more, 1, can_edit_songs))
         }
     };
-    Ok(layout("Your music library", body, true))
+    Ok(layout(
+        "Your music library",
+        &body,
+        true,
+        admin,
+        can_edit_songs,
+    ))
 }
 
 pub async fn library_search(
@@ -106,6 +118,7 @@ pub async fn library_search(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
     let query = search_term(&req);
     let (songs, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
@@ -113,7 +126,7 @@ pub async fn library_search(
     };
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
-        .body(library_results(&songs, &query, has_more, 1).into_string()))
+        .body(library_results(&songs, &query, has_more, 1, can_edit_songs).into_string()))
 }
 
 pub async fn library_page(
@@ -124,6 +137,7 @@ pub async fn library_page(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
     let query = match web::Query::<SongPageQuery>::from_query(req.query_string()) {
         Ok(query) => query.into_inner(),
         Err(_) => SongPageQuery {
@@ -140,11 +154,17 @@ pub async fn library_page(
     };
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
-        .body(song_rows(&songs, &search, page, has_more).into_string()))
+        .body(song_rows(&songs, &search, page, has_more, can_edit_songs).into_string()))
 }
 
 /// Renders the song list, or the empty state when there is nothing to show.
-pub fn library_results(songs: &[Song], query: &str, has_more: bool, page: usize) -> Markup {
+pub fn library_results(
+    songs: &[Song],
+    query: &str,
+    has_more: bool,
+    page: usize,
+    can_edit_songs: bool,
+) -> Markup {
     html! {
         @if !query.is_empty() {
             p class="page-meta" { "Search results for “" (query) "”" }
@@ -156,10 +176,14 @@ pub fn library_results(songs: &[Song], query: &str, has_more: bool, page: usize)
                         @if query.is_empty() { "Your library is ready" } @else { "No songs found" }
                     }
                     p {
-                        @if query.is_empty() { "Add a song to get your collection started." }
-                        @else { "Try another title, artist, album, or genre." }
+                        @if query.is_empty() {
+                            @if can_edit_songs { "Add a song to get your collection started." }
+                            @else { "Your collection is ready to browse." }
+                        } @else {
+                            "Try another title, artist, album, or genre."
+                        }
                     }
-                    @if query.is_empty() {
+                    @if query.is_empty() && can_edit_songs {
                         div class="card-actions guest-actions" {
                             a class="btn btn-primary" href="/songs/new" { "Add your first song" }
                         }
@@ -168,13 +192,19 @@ pub fn library_results(songs: &[Song], query: &str, has_more: bool, page: usize)
             }
         } @else {
             section class="list task-list" aria-label="Songs" {
-                (song_rows(songs, query, page, has_more))
+                (song_rows(songs, query, page, has_more, can_edit_songs))
             }
         }
     }
 }
 
-fn song_rows(songs: &[Song], query: &str, page: usize, has_more: bool) -> Markup {
+fn song_rows(
+    songs: &[Song],
+    query: &str,
+    page: usize,
+    has_more: bool,
+    can_edit_songs: bool,
+) -> Markup {
     let query_json = serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string());
     html! {
         @for song in songs {
@@ -189,7 +219,9 @@ fn song_rows(songs: &[Song], query: &str, page: usize, has_more: bool) -> Markup
                     }
                 }
                 div class="task-side" {
-                    a class="btn btn-outline" href=(format!("/songs/{}/edit", song.id)) { "Edit" }
+                    @if can_edit_songs {
+                        a class="btn btn-outline" href=(format!("/songs/{}/edit", song.id)) { "Edit" }
+                    }
                     @if song.has_audio {
                         audio controls preload="none" { source src=(format!("/songs/{}/audio", song.id)) type="audio/flac"; }
                     }
@@ -202,5 +234,34 @@ fn song_rows(songs: &[Song], query: &str, page: usize, has_more: bool) -> Markup
                 " Loading more songs…"
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_library_markup_hides_song_editing_controls() {
+        let markup = library_results(&[], "", false, 1, false).into_string();
+
+        assert!(!markup.contains("/songs/new"));
+        assert!(!markup.contains("Import CSV"));
+        assert!(markup.contains("Your collection is ready to browse."));
+
+        let songs = [Song {
+            id: "song-1".to_string(),
+            title: "A song".to_string(),
+            artist: "An artist".to_string(),
+            album: String::new(),
+            year: String::new(),
+            genre: String::new(),
+            has_audio: false,
+        }];
+        let guest_rows = library_results(&songs, "", false, 1, false).into_string();
+        let member_rows = library_results(&songs, "", false, 1, true).into_string();
+
+        assert!(!guest_rows.contains("/songs/song-1/edit"));
+        assert!(member_rows.contains("/songs/song-1/edit"));
     }
 }

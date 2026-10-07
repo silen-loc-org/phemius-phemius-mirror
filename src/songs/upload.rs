@@ -1,6 +1,7 @@
 use crate::{
     audio::TrackMetadata,
-    auth::active_user,
+    auth::{active_user, is_guest},
+    db,
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -26,6 +27,9 @@ pub async fn upload_song(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     };
+    if is_guest(&state, identity.as_ref())? {
+        return Ok(HttpResponse::Forbidden().body("Guest accounts cannot add or edit songs."));
+    }
     let mut title = String::new();
     let mut artist = String::new();
     let mut album = String::new();
@@ -80,11 +84,20 @@ pub async fn upload_song(
         "processing"
     };
     {
-        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db.execute(
+        let mut db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+        let tx = db
+            .transaction()
+            .map_err(actix_web::error::ErrorInternalServerError)?;
+        tx.execute(
             "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status) VALUES (?,?,?,?,?,?,X'',?,?,?)",
             params![id, metadata.title.trim(), metadata.artist.trim(), metadata.album, year_value, metadata.genre, user_id, chrono::Utc::now().to_rfc3339(), status],
         ).map_err(actix_web::error::ErrorInternalServerError)?;
+        if status == "ready" {
+            db::record_agent_song_change(&tx, &id)
+                .map_err(actix_web::error::ErrorInternalServerError)?;
+        }
+        tx.commit()
+            .map_err(actix_web::error::ErrorInternalServerError)?;
     }
     if !audio.is_empty() {
         let state_for_job = state.clone();

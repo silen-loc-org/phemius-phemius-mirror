@@ -34,14 +34,21 @@ pub(super) fn persist_converted_audio(
             return;
         }
     };
-    if let Ok(db) = state.db.connection()
-        && let Err(error) = db.execute(
-            "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
-            params![converted.title, converted.artist, converted.album, year, converted.genre, converted.flac, id],
-        )
-    {
-        log::error!("Could not save FLAC for song {id}: {error}");
-        let _ = db.execute("DELETE FROM songs WHERE id = ?", [id]);
+    if let Ok(mut db) = state.db.connection() {
+        let result = (|| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
+                params![converted.title, converted.artist, converted.album, year, converted.genre, converted.flac, id],
+            )?;
+            db::record_agent_song_change(&tx, id)?;
+            tx.commit()?;
+            Ok::<(), anyhow::Error>(())
+        })();
+        if let Err(error) = result {
+            log::error!("Could not save FLAC for song {id}: {error}");
+            let _ = db.execute("DELETE FROM songs WHERE id = ?", [id]);
+        }
     }
 }
 

@@ -3,7 +3,7 @@ use sqlparser::{
     ast::{Expr, Query, SetExpr, Statement, TableFactor, Visit, Visitor},
     parser::Parser,
 };
-use std::ops::ControlFlow;
+use std::{collections::HashSet, ops::ControlFlow};
 
 use super::MusicDialect;
 
@@ -13,18 +13,7 @@ pub const MAX_SQL_LEN: usize = 8_000;
 /// Table functions the sandbox may read: `DuckDB`'s own catalogue plus the
 /// generators that need no files. Anything else, such as `read_csv` or
 /// `glob`, is refused while parsing.
-const SAFE_TABLE_FUNCTIONS: &[&str] = &[
-    "duckdb_columns",
-    "duckdb_databases",
-    "duckdb_functions",
-    "duckdb_indexes",
-    "duckdb_settings",
-    "duckdb_tables",
-    "duckdb_types",
-    "generate_series",
-    "range",
-    "unnest",
-];
+const SAFE_TABLE_FUNCTIONS: &[&str] = &["generate_series", "range", "unnest"];
 
 /// Scalar functions that read or write outside the database.
 ///
@@ -66,7 +55,11 @@ pub fn guard_read_only_sql(sql: &str) -> Result<String> {
             statements.len()
         );
     };
-    if let ControlFlow::Break(reason) = statement.visit(&mut ReadOnlyGuard) {
+    let mut cte_names = CteNames::default();
+    let _ = statement.visit(&mut cte_names);
+    if let ControlFlow::Break(reason) = statement.visit(&mut ReadOnlyGuard {
+        cte_names: &cte_names.0,
+    }) {
         bail!("{reason}");
     }
     Ok(statement.to_string())
@@ -76,19 +69,36 @@ pub fn guard_read_only_sql(sql: &str) -> Result<String> {
 ///
 /// The walk covers the whole tree, so a write hidden in a CTE or a subquery
 /// is caught just like a top-level one.
-struct ReadOnlyGuard;
+#[derive(Default)]
+struct CteNames(HashSet<String>);
 
-impl Visitor for ReadOnlyGuard {
+impl Visitor for CteNames {
+    type Break = String;
+
+    fn pre_visit_query(&mut self, query: &Query) -> ControlFlow<Self::Break> {
+        if let Some(with) = &query.with {
+            self.0.extend(
+                with.cte_tables
+                    .iter()
+                    .map(|cte| unquoted(&cte.alias.name.value)),
+            );
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+struct ReadOnlyGuard<'a> {
+    cte_names: &'a HashSet<String>,
+}
+
+impl Visitor for ReadOnlyGuard<'_> {
     type Break = String;
 
     fn pre_visit_statement(&mut self, statement: &Statement) -> ControlFlow<Self::Break> {
         match statement {
             // Reading the catalogue is read-only too, so `SHOW` and `DESCRIBE`
             // are welcome alongside queries.
-            Statement::Query(_)
-            | Statement::ShowTables { .. }
-            | Statement::ShowColumns { .. }
-            | Statement::ExplainTable { .. } => ControlFlow::Continue(()),
+            Statement::Query(_) => ControlFlow::Continue(()),
             // `EXPLAIN ANALYZE INSERT ...` really does run the statement, so the
             // inner one has to earn its place.
             Statement::Explain { statement, .. } if is_read_only(statement) => {
@@ -118,7 +128,7 @@ impl Visitor for ReadOnlyGuard {
             TableFactor::Table { name, args, .. } if args.is_some() => {
                 check_table_function(&name.to_string())
             }
-            TableFactor::Table { name, .. } => check_relation(&name.to_string()),
+            TableFactor::Table { name, .. } => check_relation(&name.to_string(), self.cte_names),
             TableFactor::Derived { .. } | TableFactor::UNNEST { .. } => ControlFlow::Continue(()),
             // `TABLE(...)` prints as the call itself, so the name is whatever
             // precedes the parenthesis; a non-call never passes the list.
@@ -176,9 +186,13 @@ fn not_read_only() -> String {
 /// `DuckDB` lets `FROM 'songs.csv'` read a file, and a bare `songs.parquet` name
 /// is a table function; the sandbox has one real table, so anything carrying a
 /// path separator or a file extension is refused before it reaches the engine.
-fn check_relation(name: &str) -> ControlFlow<String> {
+fn check_relation(name: &str, cte_names: &HashSet<String>) -> ControlFlow<String> {
     let trimmed = name.trim().trim_matches(['"', '`', '\'']);
-    if trimmed.is_empty() || trimmed.contains(['/', '\\', ':', '@']) || has_file_extension(trimmed)
+    let relation = unquoted(trimmed);
+    if trimmed.is_empty()
+        || trimmed.contains(['/', '\\', ':', '@'])
+        || has_file_extension(trimmed)
+        || (!matches!(relation.as_str(), "songs") && !cte_names.contains(&relation))
     {
         ControlFlow::Break(format!("`{name}` is not available in the music sandbox."))
     } else {

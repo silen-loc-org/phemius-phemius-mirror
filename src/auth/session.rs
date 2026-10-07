@@ -50,6 +50,22 @@ pub fn is_admin(state: &web::Data<AppState>, identity: Option<&Identity>) -> Res
     Ok(count > 0)
 }
 
+/// Returns whether the signed-in account is a temporary guest account.
+pub fn is_guest(state: &web::Data<AppState>, identity: Option<&Identity>) -> Result<bool, Error> {
+    let Some(user_id) = current_user(identity) else {
+        return Ok(false);
+    };
+    let db = database(state).map_err(actix_web::error::ErrorInternalServerError)?;
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM users WHERE id = ? AND expires_at IS NOT NULL AND expires_at::TIMESTAMPTZ > current_timestamp",
+            [&user_id],
+            |row| row.get(0),
+        )
+        .map_err(actix_web::error::ErrorInternalServerError)?;
+    Ok(count > 0)
+}
+
 pub async fn logout(identity: Identity) -> HttpResponse {
     identity.logout();
     HttpResponse::SeeOther()
