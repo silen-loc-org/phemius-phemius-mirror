@@ -48,9 +48,7 @@ pub async fn new_song_page(
     let body = html! {
         section class="card card-border song-form-card mx-auto" {
             div class="card-body gap-4" {
-                p class="eyebrow" { "GROW YOUR LIBRARY" }
                 h1 class="card-title" { "Add a song" }
-                p class="opacity-70" { "Paste a YouTube video link to fill in its title and artist. Playlist imports are not supported yet. Other details are optional; audio files up to 100 MB are converted to FLAC and stored in the DuckDB library." }
                 form id="genre-suggest-form" hx-post="/songs/suggest-genre" hx-include="#title, #artist, #album, #year" hx-target="#genre-status" hx-swap="outerHTML" hx-indicator="#genre-loading" hx-disable="#genre-suggest-button, #title, #artist, #album, #year, #song-save" {}
                 form class="stack-form" method="post" action="/songs" enctype="multipart/form-data" {
                     fieldset class="fieldset song-form-section" {
@@ -58,8 +56,8 @@ pub async fn new_song_page(
                         div class="field" {
                             label class="label" for="youtube-url" { "From URL" }
                             div class="join genre-entry" {
-                                input class="input join-item" id="youtube-url" type="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="url";
-                                button class="btn btn-outline join-item" id="youtube-lookup" type="button" data-endpoint="/songs/youtube-metadata" { "Get details" }
+                                input class="input input-sm join-item" id="youtube-url" type="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="url";
+                                button class="btn btn-outline btn-sm join-item" id="youtube-lookup" type="button" data-endpoint="/songs/youtube-metadata" { "Get details" }
                             }
                             p class="genre-status" id="youtube-status" role="status" aria-live="polite" { "Paste a YouTube video link. If it includes a playlist, only the selected video is used." }
                         }
@@ -67,20 +65,20 @@ pub async fn new_song_page(
                     fieldset class="fieldset song-form-section" {
                         legend class="fieldset-legend song-form-section-title" { "Required details" }
                         div class="song-form-grid" {
-                            div class="field" { label class="label" for="title" { "Title" } input class="input" id="title" name="title" required; }
-                            div class="field" { label class="label" for="artist" { "Artist" } input class="input" id="artist" name="artist" required; }
+                            div class="field" { label class="label" for="title" { "Title" } input class="input input-sm" id="title" name="title" required; }
+                            div class="field" { label class="label" for="artist" { "Artist" } input class="input input-sm" id="artist" name="artist" required; }
                         }
                     }
                     fieldset class="fieldset song-form-section" {
                         legend class="fieldset-legend song-form-section-title" { "Optional details" }
                         div class="song-form-grid" {
-                            div class="field" { label class="label" for="album" { "Album (optional)" } input class="input" id="album" name="album"; }
-                            div class="field" { label class="label" for="year" { "Year (optional)" } input class="input" id="year" name="year" inputmode="numeric"; }
+                            div class="field" { label class="label" for="album" { "Album (optional)" } input class="input input-sm" id="album" name="album"; }
+                            div class="field" { label class="label" for="year" { "Year (optional)" } input class="input input-sm" id="year" name="year" inputmode="numeric"; }
                             div class="field" {
                                 label class="label" for="genre" { "Genre (optional)" }
                                 div class="join genre-entry" {
-                                    input class="input join-item" id="genre" name="genre";
-                                    button class="btn btn-outline join-item" id="genre-suggest-button" form="genre-suggest-form" type="submit" disabled[!state.inference.configured()] { "Auto-fill" }
+                                    input class="input input-sm join-item" id="genre" name="genre";
+                                    button class="btn btn-outline btn-sm join-item" id="genre-suggest-button" form="genre-suggest-form" type="submit" disabled[!state.inference.configured()] { "Auto-fill" }
                                 }
                                 p class="genre-status" id="genre-status" role="status" aria-live="polite" {
                                     span class="loading loading-spinner loading-xs htmx-indicator" id="genre-loading" aria-hidden="true" {}
@@ -88,10 +86,10 @@ pub async fn new_song_page(
                                     @else { "Genre suggestions require inference to be configured." }
                                 }
                             }
-                            div class="field song-form-audio" { label class="label" for="audio" { "Audio file (optional)" } input class="file-input" id="audio" name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.opus,.aiff,.aif,.caf"; }
+                            div class="field song-form-audio" { label class="label" for="audio" { "Audio file (optional)" } input class="file-input file-input-sm" id="audio" name="audio" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg,.opus,.aiff,.aif,.caf"; }
                         }
                     }
-                    div class="form-actions" { button class="btn btn-primary" id="song-save" type="submit" { "Add to library" } }
+                    div class="form-actions" { button class="btn btn-primary btn-sm" id="song-save" type="submit" { "Add to library" } }
                 }
             }
         }

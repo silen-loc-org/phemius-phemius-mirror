@@ -70,6 +70,8 @@ impl MusicSandbox {
     /// no attached file to be read-only about.
     fn copy_from(library: &Connection) -> Result<Self> {
         let config = Config::default()
+            .max_memory("500MB")
+            .context("could not set max memory")?
             .enable_external_access(false)
             .context("disabling external access in the sandbox")?;
         let connection = Connection::open_in_memory_with_flags(config)

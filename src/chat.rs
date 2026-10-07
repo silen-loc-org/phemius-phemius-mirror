@@ -250,28 +250,24 @@ fn store_reply(
 
 pub fn chat_page(inference_configured: bool) -> Markup {
     html! {
-        section class="chat-page" aria-labelledby="chat-title" {
-            div class="chat-heading" {
-                p class="eyebrow" { "A QUIET PLACE TO THINK" }
-                h1 id="chat-title" { "What’s on your mind?" }
-                p { "A simple chat, ready for a conversation." }
-            }
+        section class="chat-page" aria-label="Chat" {
             div class="chat-space" id="chat-messages" aria-label="Chat conversation" aria-live="polite" {
             }
             form class="chat-composer" id="chat-form" aria-label="Message composer" hx-post="/chat" hx-target="#chat-messages" hx-swap="beforeend scroll:bottom" hx-disable="find fieldset" hx-indicator="#chat-thinking" {
                 input type="hidden" id="chat-history" name="messages" value="[]";
                 input type="hidden" id="chat-conversation-id" name="conversation_id" value="";
                 fieldset {
-                    textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="3" required {}
+                    textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="2" required {}
                     button class="btn btn-primary" id="chat-send" type="submit" disabled[!inference_configured] { "Send" }
                 }
                 div class="chat-thinking htmx-indicator" id="chat-thinking" role="status" {
                     span class="loading loading-spinner loading-sm" aria-hidden="true" {}
                     span { "Phemius is thinking through your library…" }
                 }
-                p class="chat-note" id="chat-status" role="status" {
-                    @if inference_configured { "Powered by OpenCode Inference · Enter to send, Shift+Enter for a new line" }
-                    @else { "Inference endpoint is not configured" }
+                @if !inference_configured {
+                    p class="chat-note" id="chat-status" role="status" {
+                        "Inference endpoint is not configured"
+                    }
                 }
             }
         }
@@ -309,10 +305,7 @@ fn chat_state_markup(messages: &str, conversation_id: &str) -> Markup {
     html! {
         input type="hidden" id="chat-history" name="messages" value=(messages) hx-swap-oob="outerHTML";
         input type="hidden" id="chat-conversation-id" name="conversation_id" value=(conversation_id) hx-swap-oob="outerHTML";
-        textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="3" required hx-swap-oob="outerHTML" {}
-        p class="chat-note" id="chat-status" role="status" hx-swap-oob="outerHTML" {
-            "Powered by OpenCode Inference · Enter to send, Shift+Enter for a new line"
-        }
+        textarea class="textarea" id="chat-input" name="message" placeholder="Message Phemius…" aria-label="Message" rows="2" required hx-swap-oob="outerHTML" {}
     }
 }
 
@@ -500,6 +493,11 @@ mod tests {
         assert!(page.contains("hx-swap=\"beforeend scroll:bottom\""));
         assert!(page.contains("hx-disable=\"find fieldset\""));
         assert!(page.contains("class=\"loading loading-spinner loading-sm\""));
+        assert!(!page.contains("A QUIET PLACE TO THINK"));
+        assert!(!page.contains("What’s on your mind?"));
+        assert!(!page.contains("A simple chat, ready for a conversation."));
+        assert!(!page.contains("Powered by OpenCode Inference"));
+        assert!(!page.contains("Enter to send, Shift+Enter for a new line"));
     }
 
     #[test]
