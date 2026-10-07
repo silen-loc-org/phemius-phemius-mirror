@@ -304,9 +304,7 @@ pub fn chat_page(inference_configured: bool) -> Markup {
             div class="chat-space" id="chat-messages" aria-label="Chat conversation" aria-live="polite" {
                 div class="chat-empty" {
                     span class="chat-empty-mark" aria-hidden="true" { "P" }
-                    p class="chat-empty-kicker" { "A LISTENING COMPANION" }
                     h1 { "A conversation with your music." }
-                    p { "Explore your library one question at a time." }
                 }
             }
             form class="chat-composer" id="chat-form" aria-label="Message composer" hx-post="/chat" hx-target="#chat-messages" hx-swap="beforeend scroll:bottom" hx-disable="find fieldset" {
