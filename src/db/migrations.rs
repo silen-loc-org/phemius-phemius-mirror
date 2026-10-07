@@ -18,7 +18,6 @@ pub fn migrate(connection: &Connection) -> Result<()> {
         );
         CREATE TABLE IF NOT EXISTS guest_invites (
             token VARCHAR PRIMARY KEY,
-            user_id VARCHAR NOT NULL,
             created_at VARCHAR NOT NULL,
             expires_at VARCHAR NOT NULL
         );
@@ -49,6 +48,17 @@ pub fn migrate(connection: &Connection) -> Result<()> {
     let _ = connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", []);
     // Permanent accounts have no expiry; guest accounts receive one at creation.
     let _ = connection.execute("ALTER TABLE users ADD COLUMN expires_at VARCHAR", []);
+    // Guest QR codes are reusable passes, not credentials for a pre-created
+    // user. Preserve existing tokens and deadlines while removing their old
+    // one-user association.
+    let guest_invite_user_id = connection.query_row(
+        "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'guest_invites' AND column_name = 'user_id'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )? > 0;
+    if guest_invite_user_id {
+        connection.execute_batch("ALTER TABLE guest_invites DROP COLUMN user_id")?;
+    }
     let legacy_mp3_rows = connection
         .query_row(
             "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'mime_type'",

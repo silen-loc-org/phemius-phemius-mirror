@@ -31,7 +31,7 @@ pub async fn invite_page(
                     div class="card-body gap-4" {
                         p class="eyebrow" { "GUEST ACCESS" }
                         h1 class="card-title" { "Invite a guest" }
-                        p class="opacity-70" { "Create a temporary account with a random name. Guests scan the QR code to sign in; access ends automatically after the duration you choose." }
+                        p class="opacity-70" { "Create a reusable guest pass. Every scan creates a separate temporary account; access ends automatically after the duration you choose." }
                         form class="stack-form" method="post" action="/auth/guests" {
                             div class="field" {
                                 label class="label" for="duration_hours" { "Access duration (hours)" }

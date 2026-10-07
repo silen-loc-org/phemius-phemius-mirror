@@ -115,6 +115,7 @@ async fn main() -> std::io::Result<()> {
                 web::post().to(auth::remove_user),
             )
             .route("/songs/search", web::get().to(library::library_search))
+            .route("/songs/page", web::get().to(library::library_page))
             .route("/songs/import", web::post().to(library::csv_import))
             .route("/songs/suggest-genre", web::post().to(genre::suggest_genre))
             .route(

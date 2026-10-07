@@ -23,10 +23,17 @@ fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
     )
     .expect("insert test song");
 
-    let results = search_songs(&db, "miles").expect("search by artist");
+    let (results, has_more) = search_songs_page(&db, "miles", 1).expect("search by artist");
     assert_eq!(results.len(), 1);
+    assert!(!has_more);
     assert_eq!(results[0].title, "Blue in Green");
-    assert_eq!(search_songs(&db, "jazz").expect("search by genre").len(), 1);
+    assert_eq!(
+        search_songs_page(&db, "jazz", 1)
+            .expect("search by genre")
+            .0
+            .len(),
+        1
+    );
 
     let stored_audio: Vec<u8> = db
         .query_row("SELECT audio FROM songs WHERE id = ?", ["song-1"], |row| {
@@ -34,7 +41,32 @@ fn duckdb_stores_flac_blobs_and_searches_track_metadata() {
         })
         .expect("read stored FLAC bytes");
     assert_eq!(stored_audio, [0x66, 0x4c, 0x61, 0x43]);
-    assert_eq!(search_songs(&db, "").expect("list songs").len(), 1);
+    assert_eq!(
+        search_songs_page(&db, "", 1).expect("list songs").0.len(),
+        1
+    );
+}
+
+#[test]
+fn song_search_pages_report_when_more_results_remain() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    for index in 0..=SONG_PAGE_SIZE {
+        db.execute(
+            "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+             VALUES (?,?, 'Artist', '', NULL, '', X'', 'user-1', '2026-01-01', 'ready')",
+            params![format!("song-{index:03}"), format!("Song {index:03}")],
+        )
+        .expect("insert test song");
+    }
+
+    let (first_page, has_more) = search_songs_page(&db, "", 1).expect("read first song page");
+    assert_eq!(first_page.len(), SONG_PAGE_SIZE);
+    assert!(has_more);
+
+    let (second_page, has_more) = search_songs_page(&db, "", 2).expect("read second song page");
+    assert_eq!(second_page.len(), 1);
+    assert!(!has_more);
+    assert_ne!(first_page.last().unwrap().id, second_page[0].id);
 }
 
 #[test]
@@ -205,7 +237,7 @@ fn invitation_tokens_are_valid_only_before_their_expiration() {
 }
 
 #[test]
-fn guest_accounts_and_sessions_expire_at_the_saved_deadline() {
+fn guest_accounts_and_passes_expire_at_the_saved_deadline() {
     let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
     let now = chrono::Utc::now();
     db.execute(
@@ -223,9 +255,9 @@ fn guest_accounts_and_sessions_expire_at_the_saved_deadline() {
     )
     .expect("insert permanent and temporary accounts");
     db.execute(
-        "INSERT INTO guest_invites (token,user_id,created_at,expires_at) VALUES
-             ('active-token','active-guest',?,?),
-             ('expired-token','expired-guest',?,?)",
+        "INSERT INTO guest_invites (token,created_at,expires_at) VALUES
+             ('active-token',?,?),
+             ('expired-token',?,?)",
         params![
             now.to_rfc3339(),
             (now + chrono::Duration::hours(1)).to_rfc3339(),
@@ -245,12 +277,12 @@ fn guest_accounts_and_sessions_expire_at_the_saved_deadline() {
     assert_eq!(usable, 2);
 
     let valid_guest_tokens: i64 = db
-            .query_row(
-                "SELECT COUNT(*) FROM guest_invites JOIN users ON users.id = guest_invites.user_id WHERE guest_invites.expires_at::TIMESTAMPTZ > current_timestamp AND users.expires_at::TIMESTAMPTZ > current_timestamp",
-                [],
-                |row| row.get(0),
-            )
-            .expect("count valid guest sign-in tokens");
+        .query_row(
+            "SELECT COUNT(*) FROM guest_invites WHERE expires_at::TIMESTAMPTZ > current_timestamp",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count valid guest sign-in tokens");
     assert_eq!(valid_guest_tokens, 1);
 }
 
@@ -265,7 +297,14 @@ fn migration_adds_expiration_fields_to_existing_accounts_and_invites() {
                 password_hash VARCHAR NOT NULL,
                 created_at VARCHAR NOT NULL
             );
-            CREATE TABLE invites (token VARCHAR PRIMARY KEY, created_at VARCHAR NOT NULL);",
+            CREATE TABLE invites (token VARCHAR PRIMARY KEY, created_at VARCHAR NOT NULL);
+            CREATE TABLE guest_invites (
+                token VARCHAR PRIMARY KEY,
+                user_id VARCHAR NOT NULL,
+                created_at VARCHAR NOT NULL,
+                expires_at VARCHAR NOT NULL
+            );
+            INSERT INTO guest_invites VALUES ('legacy-token','legacy-user','2026-01-01','2027-01-01');",
     )
     .expect("create legacy tables");
 
@@ -288,6 +327,22 @@ fn migration_adds_expiration_fields_to_existing_accounts_and_invites() {
         )
         .expect("look up guest invites table");
     assert_eq!(guest_invites, 1);
+    let legacy_user_id_column: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'guest_invites' AND column_name = 'user_id'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("check the old user association was removed");
+    assert_eq!(legacy_user_id_column, 0);
+    let legacy_pass_count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM guest_invites WHERE token = 'legacy-token' AND expires_at = '2027-01-01'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("check the legacy pass was preserved");
+    assert_eq!(legacy_pass_count, 1);
 }
 
 #[test]

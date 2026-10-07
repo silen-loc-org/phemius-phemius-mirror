@@ -9,6 +9,7 @@ mod tests;
 mod users;
 
 pub const CONVERSATION_PAGE_SIZE: usize = 20;
+pub const SONG_PAGE_SIZE: usize = 50;
 
 /// A song as shown in the library list, without its audio blob.
 #[derive(Clone)]
@@ -48,7 +49,7 @@ pub(super) use connection::{is_lock_conflict, open_database};
 pub use conversations::{save_conversation, stored_conversations};
 #[cfg(test)]
 pub(super) use migrations::migrate;
-pub use songs::{pending_legacy_audio, search_songs};
+pub use songs::{pending_legacy_audio, search_songs_page};
 #[cfg(test)]
 pub(super) use users::seed_admin;
 pub use users::stored_users;

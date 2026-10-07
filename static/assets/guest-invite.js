@@ -20,6 +20,6 @@
       window.location.replace("/");
     })
     .catch(() => {
-      status.textContent = "This guest pass has expired or can’t be used. Ask the admin for a new QR code.";
+      status.textContent = "This guest pass has expired or can’t create an account. Ask the admin for a new QR code.";
     });
 })();

@@ -1,31 +1,41 @@
 use anyhow::Result;
 use duckdb::{Connection, params};
 
-use super::{PendingAudio, Song};
+use super::{PendingAudio, SONG_PAGE_SIZE, Song};
 
-/// Searches ready songs by title, artist, album, or genre.
+/// Reads one page of ready songs matching a search term.
 ///
-/// An empty `query` lists the library, ordered by artist then title.
-pub fn search_songs(db: &Connection, query: &str) -> Result<Vec<Song>> {
+/// Returns the page plus whether more matching songs remain.
+pub fn search_songs_page(db: &Connection, query: &str, page: usize) -> Result<(Vec<Song>, bool)> {
+    let offset = page.saturating_sub(1).saturating_mul(SONG_PAGE_SIZE);
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+    let limit = i64::try_from(SONG_PAGE_SIZE + 1).unwrap_or(i64::MAX);
     let mut stmt = db.prepare(
-            "SELECT id,title,artist,album,COALESCE(CAST(year AS VARCHAR), ''),genre,audio != X'' FROM songs
+        "SELECT id,title,artist,album,COALESCE(CAST(year AS VARCHAR), ''),genre,audio != X'' FROM songs
          WHERE status = 'ready' AND (? = '' OR title ILIKE '%' || ? || '%' OR artist ILIKE '%' || ? || '%'
             OR album ILIKE '%' || ? || '%' OR genre ILIKE '%' || ? || '%')
-         ORDER BY artist,title LIMIT 250",
+         ORDER BY artist,title LIMIT ? OFFSET ?",
     )?;
-    let rows = stmt.query_map(params![query, query, query, query, query], |row| {
-        Ok(Song {
-            id: row.get(0)?,
-            title: row.get(1)?,
-            artist: row.get(2)?,
-            album: row.get(3)?,
-            year: row.get(4)?,
-            genre: row.get(5)?,
-            has_audio: row.get(6)?,
-        })
-    })?;
-    rows.collect::<duckdb::Result<Vec<_>>>().map_err(Into::into)
+    let rows = stmt.query_map(
+        params![query, query, query, query, query, limit, offset],
+        |row| {
+            Ok(Song {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                artist: row.get(2)?,
+                album: row.get(3)?,
+                year: row.get(4)?,
+                genre: row.get(5)?,
+                has_audio: row.get(6)?,
+            })
+        },
+    )?;
+    let mut songs = rows.collect::<duckdb::Result<Vec<_>>>()?;
+    let has_more = songs.len() > SONG_PAGE_SIZE;
+    songs.truncate(SONG_PAGE_SIZE);
+    Ok((songs, has_more))
 }
+
 /// Loads conversions that have not been stored yet, so they can be resumed.
 pub fn pending_legacy_audio(db: &Connection) -> Result<Vec<PendingAudio>> {
     let mut stmt = db.prepare(

@@ -90,11 +90,6 @@ pub async fn remove_user(
         return Ok(HttpResponse::Conflict().body("The configured admin account cannot be removed."));
     }
     tx.execute(
-        "DELETE FROM guest_invites WHERE user_id = ?",
-        [path.as_str()],
-    )
-    .map_err(actix_web::error::ErrorInternalServerError)?;
-    tx.execute(
         "DELETE FROM ai_conversations WHERE user_id = ?",
         [path.as_str()],
     )
