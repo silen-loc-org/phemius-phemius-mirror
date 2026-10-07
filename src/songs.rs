@@ -4,6 +4,7 @@ use crate::{
     db,
     state::{AppState, database},
     views::layout,
+    youtube::{self, YouTubeLinkError},
 };
 use actix_identity::Identity;
 use actix_multipart::Multipart;
@@ -30,6 +31,11 @@ pub struct EditSongForm {
     genre: String,
 }
 
+#[derive(Deserialize)]
+pub struct YouTubeMetadataRequest {
+    url: String,
+}
+
 pub async fn new_song_page(
     state: Data<AppState>,
     identity: Option<Identity>,
@@ -44,8 +50,19 @@ pub async fn new_song_page(
             div class="card-body gap-4" {
                 p class="eyebrow" { "GROW YOUR LIBRARY" }
                 h1 class="card-title" { "Add a song" }
-                p class="opacity-70" { "Only title and artist are required. All other details, including audio, are optional. Audio files up to 100 MB are converted to FLAC and stored in the DuckDB library." }
+                p class="opacity-70" { "Paste a YouTube video link to fill in its title and artist. Playlist imports are not supported yet. Other details are optional; audio files up to 100 MB are converted to FLAC and stored in the DuckDB library." }
                 form class="stack-form" method="post" action="/songs" enctype="multipart/form-data" {
+                    div class="song-form-section" {
+                        h2 class="song-form-section-title" { "Import metadata" }
+                        div class="field" {
+                            label for="youtube-url" { "From URL" }
+                            div class="genre-entry" {
+                                input class="input" id="youtube-url" type="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="url";
+                                button class="btn btn-outline" id="youtube-lookup" type="button" data-endpoint="/songs/youtube-metadata" { "Get details" }
+                            }
+                            p class="genre-status" id="youtube-status" role="status" aria-live="polite" { "Paste a YouTube video link. If it includes a playlist, only the selected video is used." }
+                        }
+                    }
                     div class="song-form-section" {
                         h2 class="song-form-section-title" { "Required details" }
                         div class="song-form-grid" {
@@ -78,6 +95,51 @@ pub async fn new_song_page(
         }
     };
     Ok(layout("Add a song", body, true))
+}
+
+/// Looks up metadata for one `YouTube` video. Playlist parameters are ignored
+/// when the URL also identifies a video; playlist-only URLs are not supported.
+pub async fn youtube_metadata(
+    state: Data<AppState>,
+    identity: Option<Identity>,
+    request: web::Json<YouTubeMetadataRequest>,
+) -> Result<HttpResponse, Error> {
+    if active_user(&state, identity.as_ref())?.is_none() {
+        return Ok(HttpResponse::Unauthorized().json(serde_json::json!({
+            "error": "Sign in to look up YouTube metadata."
+        })));
+    }
+    if request.url.len() > 2_048 {
+        return Ok(HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "The URL is too long."
+        })));
+    }
+    let video_id = match youtube::video_id(&request.url) {
+        Ok(video_id) => video_id,
+        Err(YouTubeLinkError::PlaylistOnly) => {
+            return Ok(HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Playlist imports are not supported yet. Paste a link to a video instead."
+            })));
+        }
+        Err(YouTubeLinkError::Invalid) => {
+            return Ok(HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Enter a valid YouTube video URL."
+            })));
+        }
+    };
+
+    match state.youtube.fetch_metadata(&video_id).await {
+        Ok(Some(metadata)) => Ok(HttpResponse::Ok().json(metadata)),
+        Ok(None) => Ok(HttpResponse::UnprocessableEntity().json(serde_json::json!({
+            "error": "YouTube did not return metadata for that video. It may be unavailable or private."
+        }))),
+        Err(error) => {
+            log::warn!("Could not retrieve YouTube metadata: {error}");
+            Ok(HttpResponse::BadGateway().json(serde_json::json!({
+                "error": "YouTube metadata could not be retrieved. Please try again."
+            })))
+        }
+    }
 }
 
 pub async fn edit_song_page(

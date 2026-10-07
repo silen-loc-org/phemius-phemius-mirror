@@ -205,6 +205,14 @@ h3,
   padding: clamp(2.3rem, 6vh, 4.5rem) 0 5rem;
 }
 
+.page-shell:has(.chat-page) {
+  display: flex;
+  height: calc(100vh - 4.4rem);
+  height: calc(100dvh - 4.4rem);
+  min-height: 0;
+  padding: 0;
+}
+
 .btn {
   min-height: 2.55rem;
   border-width: 1px;
@@ -655,10 +663,12 @@ h3,
 
 .chat-page {
   display: flex;
-  min-height: min(78vh, 830px);
+  width: 100%;
+  min-height: 0;
+  flex: 1;
   flex-direction: column;
   align-items: center;
-  padding: 0 0 1.5rem;
+  padding: 1.2rem 0 1.5rem;
 }
 
 .chat-heading {
@@ -686,41 +696,15 @@ h3,
 .chat-space {
   display: flex;
   width: min(100%, 51rem);
-  min-height: 20rem;
+  min-height: 0;
   flex: 1;
   flex-direction: column;
-  justify-content: center;
+  align-self: center;
   gap: 1rem;
   margin-top: 1.5rem;
   padding: 1.25rem 0;
   overflow-y: auto;
   scroll-behavior: smooth;
-}
-
-.chat-welcome {
-  padding: 2rem 1rem;
-  text-align: center;
-}
-
-.chat-mark {
-  display: block;
-  width: 3.2rem;
-  height: 3.2rem;
-  margin: 0 auto 1rem;
-  border-radius: 50%;
-  object-fit: contain;
-}
-
-.chat-welcome h2 {
-  margin: 0;
-  color: #354c49;
-  font-size: 1.45rem;
-}
-
-.chat-welcome p {
-  margin: 0.4rem 0 0;
-  color: var(--muted);
-  font-size: 0.88rem;
 }
 
 .chat-composer {
@@ -767,6 +751,7 @@ h3,
 
 .chat-message {
   width: min(100%, 37rem);
+  flex: 0 0 auto;
   padding: 0.8rem 1rem;
   border: 1px solid #d7cebb;
   border-radius: 0.7rem 0.7rem 0.7rem 0.2rem;
@@ -1104,6 +1089,13 @@ select:focus-visible {
     padding-top: 2rem;
   }
 
+  .page-shell:has(.chat-page) {
+    height: calc(100vh - 4rem);
+    height: calc(100dvh - 4rem);
+    min-height: 0;
+    padding: 0;
+  }
+
   .page-head {
     align-items: center;
   }
@@ -1146,8 +1138,7 @@ select:focus-visible {
   }
 
   .chat-page {
-    min-height: 79vh;
-    padding-bottom: 1rem;
+    padding: 0.8rem 0 1rem;
   }
 
   .chat-space {

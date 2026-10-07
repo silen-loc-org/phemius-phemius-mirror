@@ -18,22 +18,16 @@ const MAX_RESULT_ROWS: usize = 200;
 /// Rows copied per call, so a huge library cannot exhaust the memory.
 const MAX_COPIED_ROWS: usize = 20_000;
 
-/// The music columns that are copied, with their `DuckDB` types.
+/// The user-facing metadata for ready tracks copied into the agent's sandbox.
 ///
-/// The `audio` blob stays in the library: it is the song's FLAC bytes, far
-/// too large to copy per request and useless to a chat about music. Its size
-/// is copied alongside as `audio_bytes` so size questions still work.
+/// Internal identifiers, upload details, processing state, and audio data stay
+/// in the library and are not exposed to the agent.
 const SONG_COLUMNS: &[(&str, &str)] = &[
-    ("id", "VARCHAR"),
     ("title", "VARCHAR"),
     ("artist", "VARCHAR"),
     ("album", "VARCHAR"),
     ("year", "VARCHAR"),
     ("genre", "VARCHAR"),
-    ("uploaded_by", "VARCHAR"),
-    ("uploaded_at", "VARCHAR"),
-    ("status", "VARCHAR"),
-    ("audio_bytes", "BIGINT"),
 ];
 
 /// Runs one read-only statement against a copy of the music tables.
@@ -89,17 +83,14 @@ impl MusicSandbox {
         connection
             .execute_batch(&format!("CREATE TABLE songs ({columns});"))
             .context("creating the sandbox songs table")?;
-        // `audio_bytes` is the length of the blob, read but never copied.
         let select = SONG_COLUMNS
             .iter()
             .map(|(name, _)| (*name).to_string())
             .collect::<Vec<_>>()
             .join(", ");
-        let select = format!("SELECT {select} FROM songs LIMIT {MAX_COPIED_ROWS}").replacen(
-            "audio_bytes",
-            "octet_length(audio) AS audio_bytes",
-            1,
-        );
+        // Match the visible library: incomplete uploads are not tracks yet.
+        let select =
+            format!("SELECT {select} FROM songs WHERE status = 'ready' LIMIT {MAX_COPIED_ROWS}");
 
         let mut read = library
             .prepare(&select)
@@ -198,7 +189,7 @@ impl MusicSandbox {
             "notes": [
                 "This is a temporary in-memory copy of the music tables; the live library is never queried.",
                 "Only read-only single statements are accepted, so a query cannot change anything.",
-                "audio_bytes is the size of each song's audio; the bytes themselves are not copied.",
+                "Only user-facing track metadata is exposed; internal IDs, upload details, status, and audio are not included.",
             ],
         }))
     }
@@ -368,14 +359,36 @@ mod tests {
     }
 
     #[test]
-    fn audio_blobs_are_sizes_not_bytes() {
+    fn the_agent_copy_contains_only_user_facing_track_metadata() {
         let library = library();
-        let result = query_songs(
-            &library,
-            "SELECT audio_bytes FROM songs WHERE id = 'song-1'",
-        )
-        .expect("run the query");
-        assert_eq!(result["rows"][0][0], json!(4), "{result}");
+        let result = query_songs(&library, "SELECT * FROM songs LIMIT 1")
+            .expect("read the copied track metadata");
+        assert_eq!(
+            result["columns"],
+            json!(["title", "artist", "album", "year", "genre"])
+        );
+        assert_eq!(
+            result["rows"][0],
+            json!([
+                "Blue in Green",
+                "Miles Davis",
+                "Kind of Blue",
+                "1959",
+                "Jazz"
+            ])
+        );
+
+        for technical_column in ["id", "uploaded_by", "uploaded_at", "status", "audio_bytes"] {
+            let query = format!("SELECT {technical_column} FROM songs");
+            assert!(
+                query_songs(&library, &query).is_err(),
+                "{technical_column} should not be exposed"
+            );
+        }
+
+        let incomplete = query_songs(&library, "SELECT title FROM songs WHERE title = 'Naima'")
+            .expect("query the ready-track copy");
+        assert_eq!(incomplete["row_count"], 0);
     }
 
     #[test]
@@ -384,16 +397,14 @@ mod tests {
         let schema = songs_schema(&library).expect("read the schema");
 
         assert_eq!(schema["tables"][0]["table"], "songs");
-        assert_eq!(schema["tables"][0]["row_count"], 3);
+        assert_eq!(schema["tables"][0]["row_count"], 2);
         let names = schema["tables"][0]["columns"]
             .as_array()
             .expect("columns are a list")
             .iter()
             .filter_map(|column| column["name"].as_str())
             .collect::<Vec<_>>();
-        assert!(names.contains(&"title"), "{names:?}");
-        assert!(names.contains(&"artist"), "{names:?}");
-        assert!(names.contains(&"audio_bytes"), "{names:?}");
+        assert_eq!(names, ["title", "artist", "album", "year", "genre"]);
     }
 
     #[test]
@@ -422,6 +433,6 @@ mod tests {
         query_songs(&library, "SELECT count(*) FROM songs").expect("run the query");
         // A second call gets a fresh copy, so nothing from the first is kept.
         let result = query_songs(&library, "SELECT count(*) FROM songs").expect("run again");
-        assert_eq!(result["rows"], json!([[3]]), "{result}");
+        assert_eq!(result["rows"], json!([[2]]), "{result}");
     }
 }

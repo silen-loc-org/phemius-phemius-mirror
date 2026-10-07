@@ -1,4 +1,4 @@
-use crate::{config::Config, db::LazyDatabase, inference::InferenceClient};
+use crate::{config::Config, db::LazyDatabase, inference::InferenceClient, youtube::YouTubeClient};
 use actix_web::web::Data;
 use anyhow::Result;
 use duckdb::Connection;
@@ -10,6 +10,7 @@ pub struct AppState {
     /// Guards the one-time resume of conversions left over from a previous run.
     pub pending_resumed: Once,
     pub inference: InferenceClient,
+    pub youtube: YouTubeClient,
     pub config: Config,
 }
 

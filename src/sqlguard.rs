@@ -365,9 +365,9 @@ mod tests {
             "FROM songs SELECT title, album",
             "SELECT * FROM songs WHERE title ILIKE '%blue%'",
             "WITH recent AS (SELECT * FROM songs) SELECT count(*) FROM recent",
-            "SELECT * EXCLUDE (audio) FROM songs",
+            "SELECT * EXCLUDE (genre) FROM songs",
             "SELECT genre, count(*) FROM songs GROUP BY ALL",
-            "SELECT count(*) FILTER (WHERE status = 'ready') FROM songs",
+            "SELECT count(*) FILTER (WHERE genre = 'Jazz') FROM songs",
             "SELECT * FROM duckdb_columns()",
             "SELECT * FROM generate_series(1, 3)",
             "EXPLAIN SELECT * FROM songs",
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn writes_hidden_in_subqueries_are_refused() {
         for sql in [
-            "WITH wiped AS (DELETE FROM songs RETURNING id) SELECT * FROM wiped",
+            "WITH wiped AS (DELETE FROM songs RETURNING title) SELECT * FROM wiped",
             "EXPLAIN ANALYZE DELETE FROM songs",
             "SELECT * FROM songs WHERE EXISTS (INSERT INTO songs (title) VALUES ('x'))",
         ] {

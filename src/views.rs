@@ -30,6 +30,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool) -> Markup {
                 link rel="stylesheet" href=(format!("/assets/app.css?v={APP_VERSION}"));
                 script src=(format!("/assets/h.js?v={APP_VERSION}")) defer {};
                 script src=(format!("/assets/chat.js?v={APP_VERSION}")) defer {};
+                script src=(format!("/assets/youtube.js?v={APP_VERSION}")) defer {};
             }
             body {
                 header class="site-header" {

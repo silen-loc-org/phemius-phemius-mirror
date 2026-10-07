@@ -110,10 +110,9 @@ pub fn system_prompt() -> String {
          - {{\"tool\": \"{DISCOVERY_TOOL}\"}}: see what data the library exposes.\n\
          - {{\"tool\": \"{QUERY_TOOL}\", \"sql\": \"...\"}}: run one read-only SQL \
          statement against a temporary in-memory copy of the music tables.\n\n\
-         The copy holds the `songs` table: id, title, artist, album, year, \
-         genre, status ('ready' or 'processing'), uploaded_at, and \
-         `audio_bytes` (the size of each song's audio; the bytes themselves \
-         are not in the copy).\n\
+         The copy holds only user-facing track metadata in `songs`: title, \
+         artist, album, year, and genre. Internal IDs, upload details, \
+         processing status, and audio data are not exposed.\n\
          Query rules: exactly one statement, read-only (SELECT and friends \
          only), no file or network access, and a LIMIT to keep answers small. \
          Matching is case-insensitive with ILIKE."

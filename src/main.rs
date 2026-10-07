@@ -27,10 +27,11 @@ mod songs;
 mod sqlguard;
 mod state;
 mod views;
+mod youtube;
 
 use crate::{
     config::SESSION_COOKIE_NAME, db::LazyDatabase, inference::InferenceClient,
-    songs::MAX_AUDIO_SIZE, state::AppState,
+    songs::MAX_AUDIO_SIZE, state::AppState, youtube::YouTubeClient,
 };
 use actix_identity::{Identity, IdentityMiddleware};
 use actix_session::{SessionMiddleware, storage::CookieSessionStore};
@@ -69,6 +70,7 @@ async fn main() -> std::io::Result<()> {
             config.inference_api_key.as_deref(),
         )
         .expect("valid inference client configuration"),
+        youtube: YouTubeClient::new().expect("valid YouTube client configuration"),
         config,
     });
     log::info!("Phemius listening on http://0.0.0.0:{port}; DuckDB opens on first request");
@@ -112,6 +114,10 @@ async fn main() -> std::io::Result<()> {
             )
             .route("/songs/search", web::get().to(library::library_search))
             .route("/songs/suggest-genre", web::post().to(genre::suggest_genre))
+            .route(
+                "/songs/youtube-metadata",
+                web::post().to(songs::youtube_metadata),
+            )
             .route("/songs/new", web::get().to(songs::new_song_page))
             .route("/songs", web::post().to(songs::upload_song))
             .route("/songs/{id}/edit", web::get().to(songs::edit_song_page))

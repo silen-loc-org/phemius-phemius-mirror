@@ -46,7 +46,6 @@
   let conversationId = null;
 
   function addMessage(role, content) {
-    transcript.querySelector(".chat-welcome")?.remove();
     const message = document.createElement("article");
     message.className = `chat-message chat-message-${role}`;
     message.setAttribute("aria-label", role === "assistant" ? "Assistant" : "You");
