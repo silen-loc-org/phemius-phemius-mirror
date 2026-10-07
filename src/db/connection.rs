@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, anyhow};
 use duckdb::Connection;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, MutexGuard, OnceLock},
+};
+use uuid::Uuid;
 
 use super::{migrations::migrate, users::seed_admin};
 
@@ -86,7 +90,7 @@ pub fn open_database(
     if reset_db && std::path::Path::new(path).exists() {
         std::fs::remove_file(path).with_context(|| format!("removing database at {path}"))?;
     }
-    let connection = Connection::open(path).with_context(|| format!("opening DuckDB at {path}"))?;
+    let connection = open_with_wal_recovery(path)?;
     migrate(&connection)?;
     if reset_db {
         let username = admin_username.unwrap_or("admin");
@@ -96,7 +100,136 @@ pub fn open_database(
     Ok(connection)
 }
 
+/// Opens the database, quarantining the WAL and retrying once only for the
+/// known `DuckDB` WAL-replay assertion. The database and WAL are copied first so
+/// the original files remain available if recovery loses data or fails.
+fn open_with_wal_recovery(path: &str) -> Result<Connection> {
+    match Connection::open(path) {
+        Ok(connection) => Ok(connection),
+        Err(error) if is_wal_replay_failure(&error.to_string()) => {
+            let backups = preserve_database_and_quarantine_wal(path)?;
+            log::warn!(
+                "DuckDB WAL replay assertion at {path}; quarantined the WAL and will retry once. Preserved database backup at {} and WAL backup at {}",
+                backups.database.display(),
+                backups.wal.display()
+            );
+            match Connection::open(path) {
+                Ok(connection) => {
+                    log::warn!(
+                        "Opened DuckDB at {path} after bypassing its WAL; transactions present only in that WAL were not recovered"
+                    );
+                    Ok(connection)
+                }
+                Err(retry_error) => Err(anyhow!(
+                    "opening DuckDB at {path} still failed after the one-time WAL recovery retry: {retry_error}; original files were preserved at {} and {}",
+                    backups.database.display(),
+                    backups.wal.display()
+                )),
+            }
+        }
+        Err(error) => Err(error).with_context(|| format!("opening DuckDB at {path}")),
+    }
+}
+
+struct RecoveryBackups {
+    database: PathBuf,
+    wal: PathBuf,
+}
+
+/// Copies the database, then renames its WAL out of `DuckDB`'s expected sidecar
+/// location. This only runs after the specific WAL-replay assertion.
+fn preserve_database_and_quarantine_wal(path: &str) -> Result<RecoveryBackups> {
+    let wal_path = PathBuf::from(format!("{path}.wal"));
+    if !wal_path.exists() {
+        return Err(anyhow!(
+            "DuckDB reported a WAL replay failure at {path}, but the WAL sidecar {} no longer exists",
+            wal_path.display()
+        ));
+    }
+
+    let recovery_id = Uuid::new_v4();
+    let database_backup = PathBuf::from(format!("{path}.recovery-{recovery_id}.bak"));
+    let wal_backup = PathBuf::from(format!("{path}.wal.recovery-{recovery_id}.bak"));
+
+    std::fs::copy(path, &database_backup).with_context(|| {
+        format!(
+            "preserving DuckDB at {path} before WAL recovery in {}",
+            database_backup.display()
+        )
+    })?;
+    std::fs::rename(&wal_path, &wal_backup).with_context(|| {
+        format!(
+            "quarantining DuckDB WAL {} as {}",
+            wal_path.display(),
+            wal_backup.display()
+        )
+    })?;
+
+    Ok(RecoveryBackups {
+        database: database_backup,
+        wal: wal_backup,
+    })
+}
+
+/// Matches only the reported WAL-replay assertion, not arbitrary open errors.
+fn is_wal_replay_failure(message: &str) -> bool {
+    message.contains("Failure while replaying WAL file")
+        && message
+            .contains("Calling DatabaseManager::GetDefaultDatabase with no default database set")
+}
+
 /// Whether a `DuckDB` error message describes a file held by another process.
 pub fn is_lock_conflict(message: &str) -> bool {
     message.contains("Could not set lock") || message.contains("Conflicting lock")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_wal_replay_failure, preserve_database_and_quarantine_wal};
+    use std::fs;
+    use uuid::Uuid;
+
+    #[test]
+    fn wal_recovery_only_matches_the_known_replay_assertion() {
+        assert!(is_wal_replay_failure(
+            "INTERNAL Error: Failure while replaying WAL file \"/storage/phemius.duckdb.wal\": Calling DatabaseManager::GetDefaultDatabase with no default database set"
+        ));
+        assert!(!is_wal_replay_failure(
+            "IO Error: Could not set lock on file \"phemius.duckdb\": Conflicting lock is held"
+        ));
+        assert!(!is_wal_replay_failure(
+            "INTERNAL Error: Failure while replaying WAL file: another error"
+        ));
+    }
+
+    #[test]
+    fn quarantining_a_wal_keeps_backups_of_both_files() {
+        let directory = std::env::temp_dir().join(format!("phemius-recovery-{}", Uuid::new_v4()));
+        fs::create_dir(&directory).expect("create test directory");
+        let database = directory.join("library.duckdb");
+        let wal = directory.join("library.duckdb.wal");
+        fs::write(&database, b"database bytes").expect("write test database");
+        fs::write(&wal, b"wal bytes").expect("write test WAL");
+
+        let backups = preserve_database_and_quarantine_wal(
+            database.to_str().expect("database path is UTF-8"),
+        )
+        .expect("preserve and quarantine files");
+
+        assert_eq!(
+            fs::read(&database).expect("read database"),
+            b"database bytes"
+        );
+        assert!(!wal.exists(), "the bad WAL should be moved out of the way");
+        assert_eq!(
+            fs::read(backups.database).expect("read database backup"),
+            b"database bytes"
+        );
+        assert_eq!(
+            fs::read(backups.wal).expect("read WAL backup"),
+            b"wal bytes"
+        );
+
+        fs::remove_dir_all(directory).expect("remove test directory");
+    }
 }
