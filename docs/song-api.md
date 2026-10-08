@@ -34,6 +34,7 @@ Use the same bearer authentication header as the write endpoint. Pages are 1-bas
       "album": "Kind of Blue",
       "year": 1959,
       "genre": "Jazz",
+      "profanity": null,
       "created_at": "2026-10-08T12:30:00+00:00"
     }
   ]
@@ -41,6 +42,8 @@ Use the same bearer authentication header as the write endpoint. Pages are 1-bas
 ```
 
 `page` defaults to 1. The last page has `has_more: false` and `next_page: null`. `created_at` is the track's creation/upload timestamp.
+
+`profanity` is `true` when a classifier has flagged profanity or explicit sexual content, `false` when checked and considered clear, and `null` before classification.
 
 ## Add songs
 

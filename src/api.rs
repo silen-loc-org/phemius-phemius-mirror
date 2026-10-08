@@ -197,7 +197,8 @@ fn save_song(
         let enriched = album_update.is_some() || year_update.is_some() || genre_update.is_some();
         if enriched {
             db.execute(
-                "UPDATE songs SET album=COALESCE(?,album),year=COALESCE(?,year),genre=COALESCE(?,genre) WHERE id=?",
+                "UPDATE songs SET album=COALESCE(?,album),year=COALESCE(?,year),genre=COALESCE(?,genre),
+                     profanity=NULL,profanity_keywords_checked=FALSE,profanity_llm_checked=FALSE WHERE id=?",
                 params![album_update, year_update, genre_update, id],
             )?;
         }

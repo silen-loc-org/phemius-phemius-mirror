@@ -96,6 +96,15 @@ fn migrate_song_schema(connection: &Connection) -> Result<()> {
         "ALTER TABLE songs ADD COLUMN status VARCHAR DEFAULT 'ready'",
         [],
     );
+    let _ = connection.execute("ALTER TABLE songs ADD COLUMN profanity BOOLEAN", []);
+    let _ = connection.execute(
+        "ALTER TABLE songs ADD COLUMN profanity_keywords_checked BOOLEAN DEFAULT FALSE",
+        [],
+    );
+    let _ = connection.execute(
+        "ALTER TABLE songs ADD COLUMN profanity_llm_checked BOOLEAN DEFAULT FALSE",
+        [],
+    );
     if legacy_mp3_rows {
         connection.execute("UPDATE songs SET status = 'processing'", [])?;
     }

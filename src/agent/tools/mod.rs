@@ -54,7 +54,7 @@ impl ToolCall {
     ///
     /// The blocking `DuckDB` work happens on the blocking pool, so the async
     /// worker keeps answering while the copy is built and read.
-    pub async fn execute(self, state: &Data<AppState>) -> ToolOutput {
+    pub async fn execute(self, state: &Data<AppState>, guest: bool) -> ToolOutput {
         let state = state.clone();
         let job = move || -> Json {
             let library = match database(&state) {
@@ -67,11 +67,11 @@ impl ToolCall {
                 }
             };
             match self {
-                Self::Query { sql } => query_songs(&library, &sql).unwrap_or_else(|error| {
+                Self::Query { sql } => query_songs(&library, &sql, guest).unwrap_or_else(|error| {
                     log::info!("Rejected sandbox query: {error:#}");
                     serde_json::json!({ "error": format!("{error:#}") })
                 }),
-                Self::Discovery => songs_schema(&library).unwrap_or_else(|error| {
+                Self::Discovery => songs_schema(&library, guest).unwrap_or_else(|error| {
                     log::warn!("Music schema discovery failed: {error:#}");
                     serde_json::json!({ "error": format!("{error:#}") })
                 }),

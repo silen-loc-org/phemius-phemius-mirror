@@ -36,7 +36,8 @@ pub async fn page(
     }
 
     let admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let guest = is_guest(&state, identity.as_ref())?;
+    let can_edit_songs = !guest;
     Ok(layout(
         "SQL",
         &sql_workspace(STARTER_QUERY, None),
@@ -59,10 +60,13 @@ pub async fn query(
             .finish());
     }
     let admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let guest = is_guest(&state, identity.as_ref())?;
+    let can_edit_songs = !guest;
 
     let sql = form.query.trim().to_string();
-    let output = ToolCall::Query { sql: sql.clone() }.execute(&state).await;
+    let output = ToolCall::Query { sql: sql.clone() }
+        .execute(&state, guest)
+        .await;
     let results = sql_result_markup(&sql, &output.0);
 
     if request.headers().contains_key("HX-Request") {

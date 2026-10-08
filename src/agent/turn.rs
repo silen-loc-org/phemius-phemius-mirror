@@ -53,6 +53,7 @@ pub(crate) fn run_turn(
     state: Data<AppState>,
     model: String,
     messages: Vec<inference::ChatMessage>,
+    guest: bool,
 ) -> Pin<Box<dyn Stream<Item = anyhow::Result<TurnEvent>> + Send>> {
     Box::pin(async_stream::try_stream! {
         let mut history = vec![inference::ChatMessage {
@@ -94,7 +95,7 @@ pub(crate) fn run_turn(
                 }
                 let label = call.to_string();
                 log::info!("Chat agent calls {label} (round {})", round + 1);
-                let tools::ToolOutput(result) = call.execute(&state).await;
+                let tools::ToolOutput(result) = call.execute(&state, guest).await;
                 let tool_call = inference::ChatMessage {
                     role: "assistant".to_string(),
                     content: reply,

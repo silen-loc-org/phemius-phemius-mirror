@@ -1,7 +1,10 @@
 use anyhow::Result;
 use duckdb::{Connection, params};
 
-use super::{PendingAudio, SONG_PAGE_SIZE, Song, SongMetadata, SongStorageUsage};
+use super::{
+    PendingAudio, ProfanityCandidate, ProfanitySummary, SONG_PAGE_SIZE, Song, SongMetadata,
+    SongStorageUsage,
+};
 
 /// Reads a page of songs in a stable order for API clients to iterate.
 pub fn metadata_songs_page(
@@ -13,7 +16,7 @@ pub fn metadata_songs_page(
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
     let mut stmt = db.prepare(
-        "SELECT id,title,artist,album,year,genre,uploaded_at FROM songs
+        "SELECT id,title,artist,album,year,genre,uploaded_at,profanity FROM songs
          ORDER BY TRY_CAST(uploaded_at AS TIMESTAMPTZ) DESC NULLS LAST,
                   uploaded_at DESC,artist,title,album,id
          LIMIT ? OFFSET ?",
@@ -27,6 +30,7 @@ pub fn metadata_songs_page(
             year: row.get(4)?,
             genre: row.get(5)?,
             created_at: row.get(6)?,
+            profanity: row.get(7)?,
         })
     })?;
     let mut songs = rows.collect::<duckdb::Result<Vec<_>>>()?;
@@ -63,18 +67,33 @@ pub fn song_storage_usage(db: &Connection) -> Result<SongStorageUsage> {
 /// Reads one page of ready songs matching a search term.
 ///
 /// Returns the page plus whether more matching songs remain.
-pub fn search_songs_page(db: &Connection, query: &str, page: usize) -> Result<(Vec<Song>, bool)> {
+pub fn search_songs_page(
+    db: &Connection,
+    query: &str,
+    page: usize,
+    hide_profane: bool,
+) -> Result<(Vec<Song>, bool)> {
     let offset = page.saturating_sub(1).saturating_mul(SONG_PAGE_SIZE);
     let offset = i64::try_from(offset).unwrap_or(i64::MAX);
     let limit = i64::try_from(SONG_PAGE_SIZE + 1).unwrap_or(i64::MAX);
     let mut stmt = db.prepare(
-        "SELECT id,title,artist,album,COALESCE(CAST(year AS VARCHAR), ''),genre,audio != X'' FROM songs
-         WHERE status = 'ready' AND (? = '' OR title ILIKE '%' || ? || '%' OR artist ILIKE '%' || ? || '%'
-            OR album ILIKE '%' || ? || '%' OR genre ILIKE '%' || ? || '%')
+        "SELECT id,title,artist,album,COALESCE(CAST(year AS VARCHAR), ''),genre,audio != X'',profanity FROM songs
+         WHERE status = 'ready' AND (? = FALSE OR profanity IS NOT TRUE)
+           AND (? = '' OR title ILIKE '%' || ? || '%' OR artist ILIKE '%' || ? || '%'
+             OR album ILIKE '%' || ? || '%' OR genre ILIKE '%' || ? || '%')
          ORDER BY artist,title LIMIT ? OFFSET ?",
     )?;
     let rows = stmt.query_map(
-        params![query, query, query, query, query, limit, offset],
+        params![
+            hide_profane,
+            query,
+            query,
+            query,
+            query,
+            query,
+            limit,
+            offset
+        ],
         |row| {
             Ok(Song {
                 id: row.get(0)?,
@@ -84,6 +103,7 @@ pub fn search_songs_page(db: &Connection, query: &str, page: usize) -> Result<(V
                 year: row.get(4)?,
                 genre: row.get(5)?,
                 has_audio: row.get(6)?,
+                profanity: row.get(7)?,
             })
         },
     )?;
@@ -91,6 +111,71 @@ pub fn search_songs_page(db: &Connection, query: &str, page: usize) -> Result<(V
     let has_more = songs.len() > SONG_PAGE_SIZE;
     songs.truncate(SONG_PAGE_SIZE);
     Ok((songs, has_more))
+}
+
+/// Lists ready tracks that still need the requested classification pass.
+pub fn profanity_candidates(db: &Connection, llm: bool) -> Result<Vec<ProfanityCandidate>> {
+    let condition = if llm {
+        "profanity IS NOT TRUE AND COALESCE(profanity_llm_checked,FALSE) = FALSE"
+    } else {
+        "COALESCE(profanity_keywords_checked,FALSE) = FALSE"
+    };
+    let mut stmt = db.prepare(&format!(
+        "SELECT id,title,artist,album,genre FROM songs
+         WHERE status = 'ready' AND {condition}
+         ORDER BY artist,title,id"
+    ))?;
+    let rows = stmt.query_map([], |row| {
+        Ok(ProfanityCandidate {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            artist: row.get(2)?,
+            album: row.get(3)?,
+            genre: row.get(4)?,
+        })
+    })?;
+    rows.collect::<duckdb::Result<Vec<_>>>().map_err(Into::into)
+}
+
+/// Marks a song as checked by the deterministic English/German word list.
+pub fn save_profanity_keyword_result(db: &Connection, id: &str, flagged: bool) -> Result<()> {
+    db.execute(
+        "UPDATE songs SET profanity=CASE WHEN ? THEN TRUE ELSE COALESCE(profanity,FALSE) END,
+             profanity_keywords_checked=TRUE WHERE id=?",
+        params![flagged, id],
+    )?;
+    Ok(())
+}
+
+/// Stores an LLM result without ever clearing a previous profanity flag.
+pub fn save_profanity_llm_result(db: &Connection, id: &str, flagged: bool) -> Result<()> {
+    db.execute(
+        "UPDATE songs SET profanity=CASE WHEN ? THEN TRUE ELSE COALESCE(profanity,FALSE) END,
+             profanity_llm_checked=TRUE WHERE id=? AND profanity IS NOT TRUE",
+        params![flagged, id],
+    )?;
+    Ok(())
+}
+
+/// Reads the overall classifier status for the admin screen.
+pub fn profanity_summary(db: &Connection) -> Result<ProfanitySummary> {
+    db.query_row(
+        "SELECT COUNT(*),
+                COUNT(*) FILTER (WHERE profanity IS TRUE),
+                COUNT(*) FILTER (WHERE profanity_keywords_checked),
+                COUNT(*) FILTER (WHERE profanity_llm_checked)
+         FROM songs WHERE status = 'ready'",
+        [],
+        |row| {
+            Ok(ProfanitySummary {
+                total: row.get(0)?,
+                flagged: row.get(1)?,
+                keywords_checked: row.get(2)?,
+                llm_checked: row.get(3)?,
+            })
+        },
+    )
+    .map_err(Into::into)
 }
 
 /// Loads conversions that have not been stored yet, so they can be resumed.

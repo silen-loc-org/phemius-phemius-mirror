@@ -15,15 +15,16 @@ fn library() -> Connection {
                     audio BLOB NOT NULL,
                     uploaded_by VARCHAR NOT NULL,
                     uploaded_at VARCHAR NOT NULL,
-                    status VARCHAR NOT NULL DEFAULT 'ready'
+                    status VARCHAR NOT NULL DEFAULT 'ready',
+                    profanity BOOLEAN
                 );",
         )
         .expect("create the songs table");
     // Audio is inserted from Rust, the way uploads store it, so the blob
     // holds real bytes rather than a SQL literal.
-    let insert = "INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    let insert = "INSERT INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     let audio: Vec<u8> = vec![0x66, 0x4c, 0x61, 0x43];
-    for (id, title, artist, album, year, status) in [
+    for (id, title, artist, album, year, status, profanity) in [
         (
             "song-1",
             "Blue in Green",
@@ -31,6 +32,7 @@ fn library() -> Connection {
             "Kind of Blue",
             1959_i16,
             "ready",
+            false,
         ),
         (
             "song-2",
@@ -39,6 +41,7 @@ fn library() -> Connection {
             "Kind of Blue",
             1959_i16,
             "ready",
+            true,
         ),
         (
             "song-3",
@@ -47,6 +50,7 @@ fn library() -> Connection {
             "Blue Train",
             1957_i16,
             "processing",
+            false,
         ),
     ] {
         library
@@ -64,6 +68,7 @@ fn library() -> Connection {
                         &"user-1",
                         &"2026-01-01",
                         &status,
+                        &profanity,
                     ]
                     .iter()
                     .map(|value| value as &dyn duckdb::ToSql),
@@ -80,6 +85,7 @@ fn a_query_runs_against_a_copy_of_the_music_tables() {
     let result = query_songs(
         &library,
         "SELECT title, artist FROM songs WHERE artist = 'Miles Davis' ORDER BY title",
+        false,
     )
     .expect("run the query");
 
@@ -95,7 +101,7 @@ fn a_query_runs_against_a_copy_of_the_music_tables() {
 #[test]
 fn the_agent_copy_contains_only_user_facing_track_metadata() {
     let library = library();
-    let result = query_songs(&library, "SELECT * FROM songs LIMIT 1")
+    let result = query_songs(&library, "SELECT * FROM songs LIMIT 1", false)
         .expect("read the copied track metadata");
     assert_eq!(
         result["columns"],
@@ -109,20 +115,24 @@ fn the_agent_copy_contains_only_user_facing_track_metadata() {
     for technical_column in ["id", "uploaded_by", "uploaded_at", "status", "audio_bytes"] {
         let query = format!("SELECT {technical_column} FROM songs");
         assert!(
-            query_songs(&library, &query).is_err(),
+            query_songs(&library, &query, false).is_err(),
             "{technical_column} should not be exposed"
         );
     }
 
-    let incomplete = query_songs(&library, "SELECT title FROM songs WHERE title = 'Naima'")
-        .expect("query the ready-track copy");
+    let incomplete = query_songs(
+        &library,
+        "SELECT title FROM songs WHERE title = 'Naima'",
+        false,
+    )
+    .expect("query the ready-track copy");
     assert_eq!(incomplete["row_count"], 0);
 }
 
 #[test]
 fn the_schema_tool_reports_the_music_tables() {
     let library = library();
-    let schema = songs_schema(&library).expect("read the schema");
+    let schema = songs_schema(&library, false).expect("read the schema");
 
     assert_eq!(schema["tables"][0]["table"], "songs");
     assert_eq!(schema["tables"][0]["row_count"], 2);
@@ -144,7 +154,7 @@ fn writes_and_files_are_refused_before_duckdb_is_asked() {
         "SELECT * FROM read_csv('/etc/passwd')",
     ] {
         assert!(
-            query_songs(&library, sql).is_err(),
+            query_songs(&library, sql, false).is_err(),
             "{sql} should be refused"
         );
     }
@@ -158,8 +168,21 @@ fn writes_and_files_are_refused_before_duckdb_is_asked() {
 #[test]
 fn the_sandbox_does_not_survive_the_call() {
     let library = library();
-    query_songs(&library, "SELECT count(*) FROM songs").expect("run the query");
+    query_songs(&library, "SELECT count(*) FROM songs", false).expect("run the query");
     // A second call gets a fresh copy, so nothing from the first is kept.
-    let result = query_songs(&library, "SELECT count(*) FROM songs").expect("run again");
+    let result = query_songs(&library, "SELECT count(*) FROM songs", false).expect("run again");
     assert_eq!(result["rows"], json!([[2]]), "{result}");
+}
+
+#[test]
+fn guest_sandbox_excludes_songs_flagged_for_profanity() {
+    let library = library();
+    let result = query_songs(&library, "SELECT title FROM songs ORDER BY title", true)
+        .expect("query the guest sandbox");
+    assert_eq!(result["rows"], json!([["Blue in Green"]]));
+    assert_eq!(result["row_count"], 1);
+
+    let permanent_user = query_songs(&library, "SELECT count(*) FROM songs", false)
+        .expect("query the permanent-user sandbox");
+    assert_eq!(permanent_user["rows"], json!([[2]]));
 }

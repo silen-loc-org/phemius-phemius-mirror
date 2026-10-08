@@ -62,6 +62,7 @@ pub fn layout_markup(
                                     @if is_admin {
                                         li { a href="/debug" { "Debug" } }
                                         li { a href="/admin/api-keys" { "API keys" } }
+                                        li { a href="/admin/profanity" { "Profanity filter" } }
                                     }
                                     li {
                                         form class="account" method="post" action="/auth/logout" {
@@ -97,6 +98,7 @@ mod tests {
         assert!(!member_page.contains("href=\"/admin/api-keys\""));
         assert!(admin_page.contains("href=\"/debug\""));
         assert!(admin_page.contains("href=\"/admin/api-keys\""));
+        assert!(admin_page.contains("href=\"/admin/profanity\""));
         assert!(member_page.contains("href=\"/api-docs\""));
     }
 

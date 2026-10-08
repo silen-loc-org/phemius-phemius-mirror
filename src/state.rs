@@ -2,7 +2,18 @@ use crate::{agent::InferenceClient, config::Config, db::LazyDatabase, youtube::Y
 use actix_web::web::Data;
 use anyhow::Result;
 use duckdb::Connection;
-use std::sync::{MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, Once};
+
+/// In-process progress for the single background profanity/content-filter job.
+#[derive(Clone)]
+pub struct ProfanityJobStatus {
+    pub mode: String,
+    pub running: bool,
+    pub total: usize,
+    pub processed: usize,
+    pub flagged: usize,
+    pub failures: usize,
+}
 
 /// State shared by every request handler.
 pub struct AppState {
@@ -12,6 +23,7 @@ pub struct AppState {
     pub inference: InferenceClient,
     pub youtube: YouTubeClient,
     pub config: Config,
+    pub profanity_job: Mutex<Option<ProfanityJobStatus>>,
 }
 
 /// The shared database handle used by request handlers.

@@ -1,5 +1,5 @@
 use crate::{
-    auth::active_user,
+    auth::{active_user, is_guest},
     state::{AppState, database},
 };
 use actix_identity::Identity;
@@ -18,11 +18,13 @@ pub async fn play_song(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
+    let guest = is_guest(&state, identity.as_ref())?;
     let audio = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
         db.query_row(
-            "SELECT audio FROM songs WHERE id = ? AND status = 'ready'",
-            [path.as_str()],
+            "SELECT audio FROM songs WHERE id = ? AND status = 'ready'
+             AND (? = FALSE OR profanity IS NOT TRUE)",
+            duckdb::params![path.as_str(), guest],
             |row| row.get::<_, Vec<u8>>(0),
         )
         .ok()

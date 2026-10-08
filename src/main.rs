@@ -22,6 +22,7 @@ mod db;
 mod docs;
 mod genre;
 mod library;
+mod profanity;
 mod songs;
 mod sql;
 mod state;
@@ -71,6 +72,7 @@ async fn main() -> std::io::Result<()> {
         .expect("valid inference client configuration"),
         youtube: YouTubeClient::new().expect("valid YouTube client configuration"),
         config,
+        profanity_job: std::sync::Mutex::new(None),
     });
     log::info!("Phemius listening on http://0.0.0.0:{port}; DuckDB opens on first request");
     HttpServer::new(move || {
@@ -119,6 +121,8 @@ async fn main() -> std::io::Result<()> {
             )
             .route("/admin/api-keys", web::get().to(api::api_keys_page))
             .route("/admin/api-keys", web::post().to(api::create_api_key))
+            .route("/admin/profanity", web::get().to(profanity::admin_page))
+            .route("/admin/profanity", web::post().to(profanity::start_job))
             .route(
                 "/admin/api-keys/{id}/revoke",
                 web::post().to(api::revoke_api_key),

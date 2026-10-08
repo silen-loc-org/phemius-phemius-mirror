@@ -44,12 +44,14 @@ pub async fn library(
             .insert_header((header::LOCATION, "/auth/login"))
             .finish());
     }
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let guest = is_guest(&state, identity.as_ref())?;
+    let can_edit_songs = !guest;
     let admin = is_admin(&state, identity.as_ref())?;
     let query = search_term(&req);
     let (songs, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db::search_songs_page(&db, &query, 1).map_err(actix_web::error::ErrorInternalServerError)?
+        db::search_songs_page(&db, &query, 1, guest)
+            .map_err(actix_web::error::ErrorInternalServerError)?
     };
     let body = html! {
         div class="page-head" {
@@ -118,11 +120,13 @@ pub async fn library_search(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let guest = is_guest(&state, identity.as_ref())?;
+    let can_edit_songs = !guest;
     let query = search_term(&req);
     let (songs, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db::search_songs_page(&db, &query, 1).map_err(actix_web::error::ErrorInternalServerError)?
+        db::search_songs_page(&db, &query, 1, guest)
+            .map_err(actix_web::error::ErrorInternalServerError)?
     };
     Ok(HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
@@ -137,7 +141,8 @@ pub async fn library_page(
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::Unauthorized().finish());
     }
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let guest = is_guest(&state, identity.as_ref())?;
+    let can_edit_songs = !guest;
     let query = match web::Query::<SongPageQuery>::from_query(req.query_string()) {
         Ok(query) => query.into_inner(),
         Err(_) => SongPageQuery {
@@ -149,7 +154,7 @@ pub async fn library_page(
     let page = query.page.unwrap_or(1).max(1);
     let (songs, has_more) = {
         let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db::search_songs_page(&db, &search, page)
+        db::search_songs_page(&db, &search, page, guest)
             .map_err(actix_web::error::ErrorInternalServerError)?
     };
     Ok(HttpResponse::Ok()
@@ -210,7 +215,12 @@ fn song_rows(
         @for song in songs {
             article class="list-row task" {
                 div class="task-body list-col-grow" {
-                    h2 class="task-title" { (song.title) }
+                    h2 class="task-title" {
+                        (song.title)
+                        @if song.profanity == Some(true) {
+                            span class="badge badge-warning" { "Profanity / sexual content" }
+                        }
+                    }
                     p class="task-note" {
                         (song.artist)
                         @if !song.album.is_empty() { " · " (song.album) }
@@ -257,11 +267,19 @@ mod tests {
             year: String::new(),
             genre: String::new(),
             has_audio: false,
+            profanity: None,
         }];
         let guest_rows = library_results(&songs, "", false, 1, false).into_string();
         let member_rows = library_results(&songs, "", false, 1, true).into_string();
 
         assert!(!guest_rows.contains("/songs/song-1/edit"));
         assert!(member_rows.contains("/songs/song-1/edit"));
+
+        let flagged = Song {
+            profanity: Some(true),
+            ..songs[0].clone()
+        };
+        let flagged_row = library_results(&[flagged], "", false, 1, true).into_string();
+        assert!(flagged_row.contains("Profanity / sexual content"));
     }
 }

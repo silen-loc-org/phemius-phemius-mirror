@@ -38,8 +38,18 @@ pub(super) fn persist_converted_audio(
         let result = (|| {
             let tx = db.transaction()?;
             tx.execute(
-                "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready' WHERE id=?",
-                params![converted.title, converted.artist, converted.album, year, converted.genre, converted.flac, id],
+                "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,audio=?,status='ready',
+                     profanity=NULL,profanity_keywords_checked=FALSE,profanity_llm_checked=FALSE
+                 WHERE id=?",
+                params![
+                    converted.title,
+                    converted.artist,
+                    converted.album,
+                    year,
+                    converted.genre,
+                    converted.flac,
+                    id
+                ],
             )?;
             tx.commit()?;
             Ok::<(), anyhow::Error>(())

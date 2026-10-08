@@ -35,9 +35,9 @@ const SONG_COLUMNS: &[(&str, &str)] = &[
 /// The SQL is parsed and checked by [`guard_read_only_sql`] first: it has to be
 /// a single statement that only reads and must not name a file. The returned
 /// JSON carries the column names, the rows and whether more were available.
-pub fn query_songs(library: &Connection, sql: &str) -> Result<Json> {
+pub fn query_songs(library: &Connection, sql: &str, guest: bool) -> Result<Json> {
     let statement = guard_read_only_sql(sql)?;
-    let sandbox = MusicSandbox::copy_from(library)?;
+    let sandbox = MusicSandbox::copy_from(library, guest)?;
     let result = sandbox.run(&statement);
     drop(sandbox);
     result
@@ -45,8 +45,8 @@ pub fn query_songs(library: &Connection, sql: &str) -> Result<Json> {
 
 /// Reports the schema of the music tables, as seen by the same sandbox the
 /// query tool reads, so the model always sees the shape it can query.
-pub fn songs_schema(library: &Connection) -> Result<Json> {
-    let sandbox = MusicSandbox::copy_from(library)?;
+pub fn songs_schema(library: &Connection, guest: bool) -> Result<Json> {
+    let sandbox = MusicSandbox::copy_from(library, guest)?;
     let result = sandbox.schema();
     drop(sandbox);
     result
@@ -68,7 +68,7 @@ impl MusicSandbox {
     /// that slipped past the guard would find no file or network to reach.
     /// Reads are enforced by the guard; with the copy made from Rust there is
     /// no attached file to be read-only about.
-    fn copy_from(library: &Connection) -> Result<Self> {
+    fn copy_from(library: &Connection, guest: bool) -> Result<Self> {
         let config = Config::default()
             .max_memory("500MB")
             .context("could not set max memory")?
@@ -91,8 +91,14 @@ impl MusicSandbox {
             .collect::<Vec<_>>()
             .join(", ");
         // Match the visible library: incomplete uploads are not tracks yet.
-        let select =
-            format!("SELECT {select} FROM songs WHERE status = 'ready' LIMIT {MAX_COPIED_ROWS}");
+        let visibility = if guest {
+            " AND profanity IS NOT TRUE"
+        } else {
+            ""
+        };
+        let select = format!(
+            "SELECT {select} FROM songs WHERE status = 'ready'{visibility} LIMIT {MAX_COPIED_ROWS}"
+        );
 
         let mut read = library
             .prepare(&select)

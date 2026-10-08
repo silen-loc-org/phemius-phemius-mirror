@@ -3,7 +3,7 @@ use crate::{
         self,
         inference::{self, ChatMessage},
     },
-    auth::active_user,
+    auth::{active_user, is_guest},
     db,
     state::{AppState, database},
 };
@@ -41,6 +41,7 @@ pub struct ChatForm {
 struct AcceptedTurn {
     user_id: String,
     conversation_id: String,
+    guest: bool,
 }
 
 /// Why a chat turn was refused, so the browser gets a specific reason.
@@ -92,6 +93,12 @@ fn accept_turn(
             });
         }
     };
+    let Ok(guest) = is_guest(state, identity) else {
+        return Err(Rejection {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: "Account authentication is temporarily unavailable.",
+        });
+    };
     if !state.inference.configured() {
         return Err(Rejection {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -123,6 +130,7 @@ fn accept_turn(
     Ok(AcceptedTurn {
         user_id,
         conversation_id,
+        guest,
     })
 }
 
@@ -147,6 +155,7 @@ pub async fn chat(
     let AcceptedTurn {
         user_id,
         conversation_id,
+        guest,
     } = match accept_turn(&state, identity.as_ref(), &request) {
         Ok(turn) => turn,
         Err(rejection) => {
@@ -158,7 +167,7 @@ pub async fn chat(
         }
     };
 
-    let stream = chat_response_stream(state, user_id, conversation_id, request.messages);
+    let stream = chat_response_stream(state, user_id, conversation_id, request.messages, guest);
     Ok(HttpResponse::Ok()
         .insert_header((header::CONTENT_TYPE, "text/event-stream"))
         .insert_header((header::CACHE_CONTROL, "no-cache, no-transform"))
@@ -171,6 +180,7 @@ fn chat_response_stream(
     user_id: String,
     conversation_id: String,
     conversation_messages: Vec<ChatMessage>,
+    guest: bool,
 ) -> impl futures_util::Stream<Item = Result<Bytes, Error>> {
     let model = state.config.inference_model.clone();
     let user_message = conversation_messages
@@ -189,6 +199,7 @@ fn chat_response_stream(
             state.clone(),
             model.clone(),
             conversation_messages.clone(),
+            guest,
         );
         let mut completed_turn = None;
         let mut streamed_reply = String::new();

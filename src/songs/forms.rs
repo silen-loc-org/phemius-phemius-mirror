@@ -240,7 +240,9 @@ pub async fn update_song(
         .map_err(actix_web::error::ErrorInternalServerError)?;
     let updated = tx
         .execute(
-            "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=? WHERE id=? AND status='ready'",
+            "UPDATE songs SET title=?,artist=?,album=?,year=?,genre=?,
+                 profanity=NULL,profanity_keywords_checked=FALSE,profanity_llm_checked=FALSE
+             WHERE id=? AND status='ready'",
             params![
                 form.title.trim(),
                 form.artist.trim(),
