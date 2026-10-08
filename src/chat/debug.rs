@@ -67,7 +67,7 @@ pub async fn debug_page(
             }
         }
         @if admin {
-            nav class="tabs tabs-border debug-tabs" role="tablist" aria-label="Debug sections" {
+            nav class="tabs tabs-box debug-tabs" role="tablist" aria-label="Debug sections" {
                 a role="tab" aria-selected=(!users_tab) class=(if users_tab { "tab" } else { "tab tab-active" }) href="/admin" hx-get="/admin" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Conversations" }
                 a role="tab" aria-selected=(users_tab) class=(if users_tab { "tab tab-active" } else { "tab" }) href="/admin?tab=users" hx-get="/admin?tab=users" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Users" }
             }

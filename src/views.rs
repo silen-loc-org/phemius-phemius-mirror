@@ -80,7 +80,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool, is_admin: bool
 /// HTMX tab navigation shared by the pages in the library workspace.
 pub fn library_tabs(active: &str, can_edit_songs: bool) -> Markup {
     html! {
-        nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Library sections" {
+        nav class="tabs tabs-box section-tabs" role="tablist" aria-label="Library sections" {
             a role="tab" aria-selected=(active == "songs") class=(if active == "songs" { "tab tab-active" } else { "tab" }) href="/library" hx-get="/library" hx-target="#library-workspace" hx-swap="outerHTML" hx-push-url="true" { "Your library" }
             @if can_edit_songs {
                 a role="tab" aria-selected=(active == "add-song") class=(if active == "add-song" { "tab tab-active" } else { "tab" }) href="/songs/new" hx-get="/songs/new" hx-target="#library-workspace" hx-swap="outerHTML" hx-push-url="true" { "Add music" }
@@ -104,7 +104,7 @@ pub fn library_workspace(active: &str, content: &Markup, can_edit_songs: bool) -
 pub fn admin_workspace(active: &str, content: &Markup) -> Markup {
     html! {
         div id="admin-workspace" {
-            nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Admin sections" {
+            nav class="tabs tabs-box section-tabs" role="tablist" aria-label="Admin sections" {
                 a role="tab" aria-selected=(active == "debug") class=(if active == "debug" { "tab tab-active" } else { "tab" }) href="/admin" hx-get="/admin" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Debug" }
                 a role="tab" aria-selected=(active == "api-keys") class=(if active == "api-keys" { "tab tab-active" } else { "tab" }) href="/admin/api-keys" hx-get="/admin/api-keys" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "API keys" }
                 a role="tab" aria-selected=(active == "profanity") class=(if active == "profanity" { "tab tab-active" } else { "tab" }) href="/admin/profanity" hx-get="/admin/profanity" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Profanity filter" }
@@ -118,7 +118,7 @@ pub fn admin_workspace(active: &str, content: &Markup) -> Markup {
 pub fn docs_workspace(active: &str, content: &Markup, can_access_private_docs: bool) -> Markup {
     html! {
         div id="docs-workspace" {
-            nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Documentation sections" {
+            nav class="tabs tabs-box section-tabs" role="tablist" aria-label="Documentation sections" {
                 @if can_access_private_docs {
                     a role="tab" aria-selected=(active == "agent-sql") class=(if active == "agent-sql" { "tab tab-active" } else { "tab" }) href="/docs" hx-get="/docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "Agent SQL" }
                     a role="tab" aria-selected=(active == "about") class=(if active == "about" { "tab tab-active" } else { "tab" }) href="/docs?tab=about" hx-get="/docs?tab=about" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "About" }

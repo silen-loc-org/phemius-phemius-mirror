@@ -3,7 +3,7 @@ use maud::{Markup, PreEscaped, html};
 pub fn chat_page(inference_configured: bool) -> Markup {
     html! {
         section class="chat-page" aria-label="Chat" {
-            nav class="tabs tabs-border workspace-tabs" aria-label="Workspace" {
+            nav class="tabs tabs-box workspace-tabs" aria-label="Workspace" {
                 a class="tab tab-active" href="/" aria-current="page" { "Chat" }
                 a class="tab" href="/sql" { "SQL" }
             }

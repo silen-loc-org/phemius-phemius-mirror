@@ -82,7 +82,7 @@ pub async fn query(
 fn sql_workspace(query: &str, results: Option<Markup>) -> Markup {
     html! {
         section class="chat-page sql-page" aria-label="SQL workspace" {
-            nav class="tabs tabs-border workspace-tabs" aria-label="Workspace" {
+            nav class="tabs tabs-box workspace-tabs" aria-label="Workspace" {
                 a class="tab" href="/" { "Chat" }
                 a class="tab tab-active" href="/sql" aria-current="page" { "SQL" }
             }

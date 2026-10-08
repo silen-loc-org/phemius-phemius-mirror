@@ -195,12 +195,8 @@ h3,
   padding: 0;
 }
 
-.tabs.tabs-border {
+.tabs.tabs-box {
   justify-content: flex-start;
-}
-
-.tabs.tabs-border > .tab:first-child {
-  padding-inline-start: 0;
 }
 
 .theme-toggle {
