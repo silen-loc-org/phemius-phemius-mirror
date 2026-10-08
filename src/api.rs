@@ -442,7 +442,7 @@ fn keys_response(
     let panel = api_keys_markup(keys, notice, generated_secret, error);
     let workspace = crate::views::admin_workspace("api-keys", &panel);
     let mut response = if is_htmx {
-        crate::views::fragment("API keys", workspace)
+        crate::views::fragment("API keys", &workspace)
     } else {
         layout("API keys", &workspace, true, true)
     };

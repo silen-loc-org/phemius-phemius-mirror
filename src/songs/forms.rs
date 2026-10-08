@@ -93,7 +93,7 @@ pub async fn new_song_page(
     };
     let workspace = crate::views::library_workspace("add-song", &body, true);
     if crate::views::is_htmx(&req) {
-        return Ok(crate::views::fragment("Add a song", workspace));
+        return Ok(crate::views::fragment("Add a song", &workspace));
     }
     Ok(layout("Add a song", &workspace, true, admin))
 }

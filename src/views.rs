@@ -30,6 +30,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool, is_admin: bool
                 script src=(format!("/assets/h.js?v={APP_VERSION}")) defer {};
                 script src=(format!("/assets/hx-sse.js?v={APP_VERSION}")) defer {};
                 script src=(format!("/assets/youtube.js?v={APP_VERSION}")) defer {};
+                script src=(format!("/assets/diagram.js?v={APP_VERSION}")) defer {};
             }
             body {
                 header class="site-header" {
@@ -53,6 +54,7 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool, is_admin: bool
                                         }
                                     }
                                 } @else {
+                                    li { a href="/docs" { "Docs" } }
                                     li { a href="/api-docs" { "API reference" } }
                                     li { a href="/auth/login" { "Log in" } }
                                 }
@@ -114,14 +116,12 @@ pub fn admin_workspace(active: &str, content: &Markup) -> Markup {
 }
 
 /// HTMX tab navigation shared by the documentation workspace.
-pub fn docs_workspace(active: &str, content: &Markup, can_access_private_docs: bool) -> Markup {
+pub fn docs_workspace(active: &str, content: &Markup) -> Markup {
     html! {
         div id="docs-workspace" {
             nav class="tabs tabs-box section-tabs" role="tablist" aria-label="Documentation sections" {
-                @if can_access_private_docs {
-                    a role="tab" aria-selected=(active == "agent-sql") class=(if active == "agent-sql" { "tab tab-active" } else { "tab" }) href="/docs" hx-get="/docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "Agent SQL" }
-                    a role="tab" aria-selected=(active == "about") class=(if active == "about" { "tab tab-active" } else { "tab" }) href="/docs?tab=about" hx-get="/docs?tab=about" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "About" }
-                }
+                a role="tab" aria-selected=(active == "agent-sql") class=(if active == "agent-sql" { "tab tab-active" } else { "tab" }) href="/docs" hx-get="/docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "Agent SQL" }
+                a role="tab" aria-selected=(active == "about") class=(if active == "about" { "tab tab-active" } else { "tab" }) href="/docs?tab=about" hx-get="/docs?tab=about" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "About" }
                 a role="tab" aria-selected=(active == "api") class=(if active == "api" { "tab tab-active" } else { "tab" }) href="/api-docs" hx-get="/api-docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "API reference" }
             }
             div class="section-tab-panel" { (content) }
@@ -135,7 +135,7 @@ pub fn is_htmx(req: &actix_web::HttpRequest) -> bool {
 }
 
 /// Returns a markup fragment without the shared document shell.
-pub fn fragment(title: &str, markup: Markup) -> HttpResponse {
+pub fn fragment(title: &str, markup: &Markup) -> HttpResponse {
     let response = html! {
         title { (title) " · Phemius" }
         (markup)
@@ -181,8 +181,8 @@ mod tests {
         let content = html! { p { "Panel" } };
         let library = library_workspace("songs", &content, true).into_string();
         let admin = admin_workspace("debug", &content).into_string();
-        let docs = docs_workspace("agent-sql", &content, true).into_string();
-        let public_docs = docs_workspace("api", &content, false).into_string();
+        let docs = docs_workspace("agent-sql", &content).into_string();
+        let public_docs = docs_workspace("api", &content).into_string();
 
         assert!(library.contains("hx-get=\"/songs/new\""));
         assert!(library.contains("hx-target=\"#library-workspace\""));
@@ -190,7 +190,8 @@ mod tests {
         assert!(admin.contains("hx-get=\"/admin/profanity\""));
         assert!(docs.contains("hx-get=\"/docs?tab=about\""));
         assert!(docs.contains("hx-get=\"/api-docs\""));
-        assert!(!public_docs.contains("/docs?tab=about"));
+        assert!(public_docs.contains("/docs?tab=about"));
+        assert!(public_docs.contains(">Agent SQL</a>"));
         assert!(public_docs.contains("/api-docs"));
         assert!(!library.contains("dropdown"));
         assert!(!admin.contains("dropdown"));
@@ -205,12 +206,12 @@ mod tests {
     }
 
     #[test]
-    fn public_navigation_keeps_api_docs_available_without_an_account() {
+    fn public_navigation_exposes_docs_without_an_account() {
         let body = html! { p { "Page" } };
         let public_page = layout_markup("Page", &body, false, false).into_string();
 
+        assert!(public_page.contains("href=\"/docs\">Docs"));
         assert!(public_page.contains("href=\"/api-docs\">API reference"));
-        assert!(!public_page.contains("href=\"/docs\""));
         assert!(!public_page.contains("dropdown"));
     }
 

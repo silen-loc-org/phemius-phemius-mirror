@@ -185,7 +185,7 @@ fn profanity_response(
     let panel = profanity_markup(summary, job, error);
     let workspace = crate::views::admin_workspace("profanity", &panel);
     if is_htmx {
-        crate::views::fragment("Profanity scan", workspace)
+        crate::views::fragment("Profanity scan", &workspace)
     } else {
         layout("Profanity scan", &workspace, true, true)
     }

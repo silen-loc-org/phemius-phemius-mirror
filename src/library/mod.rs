@@ -79,7 +79,7 @@ pub async fn library(
         "Your music library"
     };
     if crate::views::is_htmx(&req) {
-        return Ok(crate::views::fragment(page_title, workspace));
+        return Ok(crate::views::fragment(page_title, &workspace));
     }
     Ok(layout(page_title, &workspace, true, admin))
 }

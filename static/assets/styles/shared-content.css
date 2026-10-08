@@ -113,13 +113,32 @@
   width: 100%;
   max-width: 100%;
   margin: 0;
-  overflow-x: auto;
+}
+
+.agent-doc-content .mermaid-diagram-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  margin-bottom: 0.4rem;
+}
+
+.agent-doc-content .mermaid-diagram-viewport {
+  width: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.agent-doc-content .mermaid-diagram-viewport.is-dragging {
+  cursor: grabbing;
 }
 
 .agent-doc-content .mermaid-diagram svg {
   display: block;
   width: 100%;
   height: auto;
+  pointer-events: none;
 }
 
 .agent-doc-content :not(pre) > code {

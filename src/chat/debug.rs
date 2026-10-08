@@ -108,7 +108,7 @@ pub async fn debug_page(
         "AI conversation debug"
     };
     if crate::views::is_htmx(&req) {
-        return Ok(crate::views::fragment(title, workspace));
+        return Ok(crate::views::fragment(title, &workspace));
     }
     Ok(layout(title, &workspace, true, true))
 }

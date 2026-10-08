@@ -12,10 +12,7 @@ Signed-in users can also open the **SQL** tab beside Chat to write and run a que
 ```mermaid
 flowchart LR
     A[User asks about the library]
-    A --> B{Active signed-in account?}
-    B -->|No| X[Reject: login required]
-    B -->|Yes| C[Resolve guest or permanent access]
-    C --> D{Model chooses a tool<br/>not deterministic}
+    A --> D{Model chooses a tool<br/>not deterministic}
 
     D --> E[db_discovery]
     D --> F[db_query + SQL<br/>model-generated; not deterministic]
@@ -48,7 +45,7 @@ flowchart LR
     style DET2 fill:#ffffff,stroke:#333333,stroke-width:1.5px
 ```
 
-The separators mark the part the application can enforce and test: the request handler checks that the account is active before the model is called, then SQL validation, the limited read from the persistent library, sandboxing, and result caps are deterministic code. Guest accounts see only tracks allowed by the guest visibility filter. The model's final wording remains non-deterministic.
+The separators mark the part the application can enforce and test: SQL validation, the limited read from the persistent library, sandboxing, and result caps are deterministic code. Guest accounts see only tracks allowed by the guest visibility filter. The model's final wording remains non-deterministic.
 
 For `db_query`, the Rust code passes the SQL through `guard_read_only_sql` before DuckDB prepares it. Each database tool runs on Actix's blocking pool. A turn can make up to eight tool calls before the model is asked to answer with what it has.
 
