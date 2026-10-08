@@ -218,7 +218,7 @@ fn song_rows(
                     h2 class="task-title" {
                         (song.title)
                         @if song.profanity == Some(true) {
-                            span class="badge badge-warning" { "Profanity / sexual content" }
+                            span class="badge badge-ghost content-flag" { "Profanity / sexual content" }
                         }
                     }
                     p class="task-note" {

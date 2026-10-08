@@ -105,6 +105,15 @@
   font-weight: 600;
 }
 
+.content-flag {
+  margin-inline-start: 0.35rem;
+  border-color: transparent;
+  background: var(--color-base-200);
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 500;
+}
+
 .task-note {
   margin: 0.3rem 0 0;
   color: #727b70;

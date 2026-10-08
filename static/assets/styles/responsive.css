@@ -9,7 +9,8 @@
   }
 
   .header-inner {
-    min-height: 4rem;
+    min-height: 5.5rem;
+    flex-wrap: wrap;
     gap: 0.9rem;
   }
 
@@ -28,30 +29,35 @@
   }
 
   .primary-nav {
-    height: 4rem;
-    flex: 1;
-    justify-content: flex-end;
-    overflow-x: auto;
+    height: auto;
+    flex: 1 0 100%;
+    justify-content: center;
+    margin-left: 0;
+    overflow: visible;
   }
 
   .primary-nav-links {
-    height: 4rem;
+    width: 100%;
+    height: auto;
     gap: 0;
+    flex-wrap: wrap;
+    justify-content: center;
   }
 
-  .primary-nav-links > li > a:not(.btn) {
+  .primary-nav-links > li > a:not(.btn),
+  .primary-nav-links > li > details > summary {
     font-size: 0.72rem;
     padding-inline: clamp(0.2rem, 1.2vw, 0.45rem);
   }
 
   .page-shell {
-    min-height: calc(100vh - 4rem);
+    min-height: calc(100vh - 5.5rem);
     padding-top: 2rem;
   }
 
   .page-shell:has(.chat-page, .sql-page) {
-    height: calc(100vh - 4rem);
-    height: calc(100dvh - 4rem);
+    height: calc(100vh - 5.5rem);
+    height: calc(100dvh - 5.5rem);
     min-height: 0;
     padding: 0;
   }

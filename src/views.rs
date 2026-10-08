@@ -53,16 +53,40 @@ pub fn layout_markup(
                             ul class="menu menu-horizontal primary-nav-links" {
                                 @if logged_in {
                                     li { a href="/" { "Chat" } }
-                                    li { a href="/library" { "Library" } }
-                                    li { a href="/docs" { "Docs" } }
-                                    li { a href="/api-docs" { "API" } }
-                                    @if can_edit_songs {
-                                        li { a class="nav-add" href="/songs/new" { "+ Add music" } }
+                                    li {
+                                        details class="dropdown nav-dropdown" {
+                                            summary class="nav-group-label" { "Library" }
+                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
+                                                li { a href="/library" { "Your library" } }
+                                                @if can_edit_songs {
+                                                    li { a class="nav-add" href="/songs/new" { "+ Add music" } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    li {
+                                        details class="dropdown nav-dropdown" {
+                                            summary class="nav-group-label" { "Docs" }
+                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
+                                                @if logged_in {
+                                                    li { a href="/docs" { "Agent SQL" } }
+                                                    li { a href="/docs?tab=about" { "About" } }
+                                                }
+                                                li { a href="/api-docs" { "API reference" } }
+                                            }
+                                        }
                                     }
                                     @if is_admin {
-                                        li { a href="/debug" { "Debug" } }
-                                        li { a href="/admin/api-keys" { "API keys" } }
-                                        li { a href="/admin/profanity" { "Profanity filter" } }
+                                        li {
+                                            details class="dropdown nav-dropdown" {
+                                                summary class="nav-group-label" { "Admin" }
+                                                ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-52 p-2 shadow" {
+                                                    li { a href="/debug" { "Debug" } }
+                                                    li { a href="/admin/api-keys" { "API keys" } }
+                                                    li { a href="/admin/profanity" { "Profanity filter" } }
+                                                }
+                                            }
+                                        }
                                     }
                                     li {
                                         form class="account" method="post" action="/auth/logout" {
@@ -70,7 +94,14 @@ pub fn layout_markup(
                                         }
                                     }
                                 } @else {
-                                    li { a href="/api-docs" { "API docs" } }
+                                    li {
+                                        details class="dropdown nav-dropdown" {
+                                            summary class="nav-group-label" { "Docs" }
+                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
+                                                li { a href="/api-docs" { "API reference" } }
+                                            }
+                                        }
+                                    }
                                     li { a href="/auth/login" { "Log in" } }
                                 }
                             }
@@ -96,10 +127,26 @@ mod tests {
 
         assert!(!member_page.contains("href=\"/debug\""));
         assert!(!member_page.contains("href=\"/admin/api-keys\""));
+        assert!(!member_page.contains("Profanity filter"));
+        assert!(!member_page.contains("summary class=\"nav-group-label\">Admin"));
         assert!(admin_page.contains("href=\"/debug\""));
         assert!(admin_page.contains("href=\"/admin/api-keys\""));
         assert!(admin_page.contains("href=\"/admin/profanity\""));
-        assert!(member_page.contains("href=\"/api-docs\""));
+        assert!(admin_page.contains("summary class=\"nav-group-label\">Admin"));
+    }
+
+    #[test]
+    fn navigation_groups_library_and_documentation_links() {
+        let body = html! { p { "Page" } };
+        let member_page = layout_markup("Page", &body, true, false, true).into_string();
+
+        assert!(member_page.contains("href=\"/\">Chat"));
+        assert!(member_page.contains("summary class=\"nav-group-label\">Library"));
+        assert!(member_page.contains("href=\"/library\">Your library"));
+        assert!(member_page.contains("href=\"/songs/new\">+ Add music"));
+        assert!(member_page.contains("summary class=\"nav-group-label\">Docs"));
+        assert!(member_page.contains("href=\"/docs\">Agent SQL"));
+        assert!(member_page.contains("href=\"/api-docs\">API reference"));
     }
 
     #[test]
@@ -108,5 +155,16 @@ mod tests {
         let guest_page = layout_markup("Page", &body, true, false, false).into_string();
 
         assert!(!guest_page.contains("href=\"/songs/new\""));
+    }
+
+    #[test]
+    fn public_navigation_keeps_api_docs_available_without_an_account() {
+        let body = html! { p { "Page" } };
+        let public_page = layout_markup("Page", &body, false, false, false).into_string();
+
+        assert!(public_page.contains("summary class=\"nav-group-label\">Docs"));
+        assert!(public_page.contains("href=\"/api-docs\">API reference"));
+        assert!(!public_page.contains("href=\"/docs\""));
+        assert!(!public_page.contains("summary class=\"nav-group-label\">Admin"));
     }
 }
