@@ -12,6 +12,7 @@
 //! - [`views`], [`assets`]: markup shell and embedded static files
 
 mod agent;
+mod api;
 mod assets;
 mod audio;
 mod auth;
@@ -77,6 +78,18 @@ async fn main() -> std::io::Result<()> {
             .app_data(state.clone())
             .app_data(web::PayloadConfig::new(MAX_AUDIO_SIZE + 1024 * 1024))
             .app_data(web::FormConfig::default().limit(4 * 1024 * 1024))
+            .app_data(web::JsonConfig::default().limit(1024 * 1024).error_handler(
+                |error, _request| {
+                    use actix_web::ResponseError;
+                    let status = error.status_code();
+                    actix_web::error::InternalError::from_response(
+                        error,
+                        HttpResponse::build(status)
+                            .json(serde_json::json!({"error": "Invalid JSON request."})),
+                    )
+                    .into()
+                },
+            ))
             .wrap(Logger::default())
             .wrap(IdentityMiddleware::default())
             .wrap(
@@ -98,6 +111,18 @@ async fn main() -> std::io::Result<()> {
             .route("/", web::get().to(home))
             .route("/chat", web::post().to(chat::chat))
             .route("/docs", web::get().to(docs::page))
+            .route("/api-docs", web::get().to(docs::api_page))
+            .service(
+                web::resource("/api/v1/songs")
+                    .route(web::get().to(api::get_songs))
+                    .route(web::post().to(api::add_songs)),
+            )
+            .route("/admin/api-keys", web::get().to(api::api_keys_page))
+            .route("/admin/api-keys", web::post().to(api::create_api_key))
+            .route(
+                "/admin/api-keys/{id}/revoke",
+                web::post().to(api::revoke_api_key),
+            )
             .route("/sql", web::get().to(sql::page))
             .route("/sql", web::post().to(sql::query))
             .route("/library", web::get().to(library::library))

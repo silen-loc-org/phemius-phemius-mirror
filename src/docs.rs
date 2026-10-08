@@ -43,6 +43,33 @@ pub async fn page(
     ))
 }
 
+/// Serves the Song API reference as its own public documentation page.
+pub async fn api_page(
+    identity: Option<Identity>,
+    state: Data<crate::state::AppState>,
+) -> Result<HttpResponse, Error> {
+    let logged_in = active_user(&state, identity.as_ref())?.is_some();
+    let admin = is_admin(&state, identity.as_ref())?;
+    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
+    let documentation = render_markdown(include_str!("../docs/song-api.md"));
+    let body = html! {
+        section class="docs-page" aria-label="Song API documentation" {
+            div class="page-head" {
+                div class="page-title" {
+                    p class="eyebrow" { "PHEMIUS API REFERENCE" }
+                    h1 { "Song metadata API" }
+                }
+            }
+            div class="agent-docs" {
+                section class="card card-border agent-doc-card" {
+                    div class="card-body agent-doc-content" { (documentation) }
+                }
+            }
+        }
+    };
+    Ok(layout("Song API", &body, logged_in, admin, can_edit_songs))
+}
+
 fn documentation_page(about_tab: bool) -> Markup {
     let (title, source) = if about_tab {
         ("About Phemius", include_str!("../docs/about.md"))
@@ -128,5 +155,10 @@ mod tests {
         assert!(about_page.contains("href=\"/docs\""));
         assert!(about_page.contains("About Phemius"));
         assert!(!sql_page.contains("A conversation with your music."));
+        assert!(
+            render_markdown(include_str!("../docs/song-api.md"))
+                .into_string()
+                .contains("/api/v1/songs")
+        );
     }
 }

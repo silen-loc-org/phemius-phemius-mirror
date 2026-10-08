@@ -1,7 +1,39 @@
 use anyhow::Result;
 use duckdb::{Connection, params};
 
-use super::{PendingAudio, SONG_PAGE_SIZE, Song, SongStorageUsage};
+use super::{PendingAudio, SONG_PAGE_SIZE, Song, SongMetadata, SongStorageUsage};
+
+/// Reads a page of songs in a stable order for API clients to iterate.
+pub fn metadata_songs_page(
+    db: &Connection,
+    page: usize,
+    page_size: usize,
+) -> Result<(Vec<SongMetadata>, bool)> {
+    let offset = page.saturating_sub(1).saturating_mul(page_size);
+    let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+    let limit = i64::try_from(page_size.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut stmt = db.prepare(
+        "SELECT id,title,artist,album,year,genre,uploaded_at FROM songs
+         ORDER BY TRY_CAST(uploaded_at AS TIMESTAMPTZ) DESC NULLS LAST,
+                  uploaded_at DESC,artist,title,album,id
+         LIMIT ? OFFSET ?",
+    )?;
+    let rows = stmt.query_map(duckdb::params![limit, offset], |row| {
+        Ok(SongMetadata {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            artist: row.get(2)?,
+            album: row.get(3)?,
+            year: row.get(4)?,
+            genre: row.get(5)?,
+            created_at: row.get(6)?,
+        })
+    })?;
+    let mut songs = rows.collect::<duckdb::Result<Vec<_>>>()?;
+    let has_more = songs.len() > page_size;
+    songs.truncate(page_size);
+    Ok((songs, has_more))
+}
 
 /// Returns logical byte totals for audio and track metadata across all songs.
 pub fn song_storage_usage(db: &Connection) -> Result<SongStorageUsage> {

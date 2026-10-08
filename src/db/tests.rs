@@ -105,6 +105,63 @@ fn song_search_pages_report_when_more_results_remain() {
 }
 
 #[test]
+fn api_song_pages_sort_newest_first_then_by_artist_title_and_album() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    for (id, title, artist, album, uploaded_at) in [
+        ("older", "Old song", "Zulu", "", "2025-12-31T23:59:00+00:00"),
+        (
+            "new-beta",
+            "First title",
+            "Beta",
+            "",
+            "2026-01-01T12:00:00+00:00",
+        ),
+        (
+            "new-alpha-b",
+            "Track",
+            "Alpha",
+            "B album",
+            "2026-01-01T12:00:00+00:00",
+        ),
+        (
+            "new-alpha-a",
+            "Track",
+            "Alpha",
+            "A album",
+            "2026-01-01T12:00:00+00:00",
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO songs (id,title,artist,album,year,genre,audio,uploaded_by,uploaded_at,status)
+             VALUES (?,?,?,?,NULL,'',X'','api',?,'ready')",
+            params![id, title, artist, album, uploaded_at],
+        )
+        .expect("insert paged API song");
+    }
+
+    let (first_page, has_more) = metadata_songs_page(&db, 1, 2).expect("read first API page");
+    assert_eq!(
+        first_page
+            .iter()
+            .map(|song| song.id.as_str())
+            .collect::<Vec<_>>(),
+        ["new-alpha-a", "new-alpha-b"]
+    );
+    assert!(has_more);
+    assert_eq!(first_page[0].created_at, "2026-01-01T12:00:00+00:00");
+
+    let (second_page, has_more) = metadata_songs_page(&db, 2, 2).expect("read second API page");
+    assert_eq!(
+        second_page
+            .iter()
+            .map(|song| song.id.as_str())
+            .collect::<Vec<_>>(),
+        ["new-beta", "older"]
+    );
+    assert!(!has_more);
+}
+
+#[test]
 fn conversations_persist_and_are_paged_per_user() {
     let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
     let messages =
@@ -242,6 +299,30 @@ fn reset_seed_creates_admin_with_hashed_password() {
     assert_eq!(username, "admin");
     assert!(crate::auth::verify_password("admin", &hash));
     assert!(!crate::auth::verify_password("wrong password", &hash));
+}
+
+#[test]
+fn api_keys_store_only_hashes_and_can_be_revoked() {
+    let db = open_database(":memory:", false, None).expect("initialize in-memory DuckDB");
+    store_api_key(&db, "key-1", "Importer", "secret-hash", "2026-01-01")
+        .expect("store API key hash");
+
+    assert!(api_key_is_active(&db, "secret-hash").expect("check active API key"));
+    assert!(!api_key_is_active(&db, "secret").expect("reject raw API key"));
+    let keys = stored_api_keys(&db).expect("list API keys");
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].name, "Importer");
+    assert!(keys[0].revoked_at.is_none());
+
+    assert!(revoke_api_key(&db, "key-1", "2026-01-02").expect("revoke API key"));
+    assert!(!api_key_is_active(&db, "secret-hash").expect("reject revoked API key"));
+    assert!(!revoke_api_key(&db, "key-1", "2026-01-03").expect("do not revoke twice"));
+    assert_eq!(
+        stored_api_keys(&db).expect("list revoked key")[0]
+            .revoked_at
+            .as_deref(),
+        Some("2026-01-02")
+    );
 }
 
 #[test]

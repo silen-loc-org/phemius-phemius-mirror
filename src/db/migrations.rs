@@ -28,6 +28,13 @@ fn create_base_tables(connection: &Connection) -> Result<()> {
             created_at VARCHAR NOT NULL,
             expires_at VARCHAR NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS api_keys (
+            id VARCHAR PRIMARY KEY,
+            name VARCHAR NOT NULL,
+            key_hash VARCHAR UNIQUE NOT NULL,
+            created_at VARCHAR NOT NULL,
+            revoked_at VARCHAR
+        );
         CREATE TABLE IF NOT EXISTS ai_conversations (
             id VARCHAR PRIMARY KEY,
             user_id VARCHAR NOT NULL,

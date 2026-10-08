@@ -55,11 +55,13 @@ pub fn layout_markup(
                                     li { a href="/" { "Chat" } }
                                     li { a href="/library" { "Library" } }
                                     li { a href="/docs" { "Docs" } }
+                                    li { a href="/api-docs" { "API" } }
                                     @if can_edit_songs {
                                         li { a class="nav-add" href="/songs/new" { "+ Add music" } }
                                     }
                                     @if is_admin {
                                         li { a href="/debug" { "Debug" } }
+                                        li { a href="/admin/api-keys" { "API keys" } }
                                     }
                                     li {
                                         form class="account" method="post" action="/auth/logout" {
@@ -67,6 +69,7 @@ pub fn layout_markup(
                                         }
                                     }
                                 } @else {
+                                    li { a href="/api-docs" { "API docs" } }
                                     li { a href="/auth/login" { "Log in" } }
                                 }
                             }
@@ -91,7 +94,10 @@ mod tests {
         let admin_page = layout_markup("Page", &body, true, true, true).into_string();
 
         assert!(!member_page.contains("href=\"/debug\""));
+        assert!(!member_page.contains("href=\"/admin/api-keys\""));
         assert!(admin_page.contains("href=\"/debug\""));
+        assert!(admin_page.contains("href=\"/admin/api-keys\""));
+        assert!(member_page.contains("href=\"/api-docs\""));
     }
 
     #[test]

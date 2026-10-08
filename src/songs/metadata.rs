@@ -1,7 +1,7 @@
 use std::num::ParseIntError;
 
 /// Parses an optional song year into the database's compact SMALLINT value.
-pub(super) fn parse_year(year: &str) -> Result<Option<i16>, ParseIntError> {
+pub(crate) fn parse_year(year: &str) -> Result<Option<i16>, ParseIntError> {
     let year = year.trim();
     if year.is_empty() {
         Ok(None)

@@ -3,7 +3,7 @@
 pub const MAX_AUDIO_SIZE: usize = 100 * 1024 * 1024;
 
 pub mod forms;
-mod metadata;
+pub(crate) mod metadata;
 mod playback;
 mod transcode;
 mod upload;
