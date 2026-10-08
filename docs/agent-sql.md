@@ -1,50 +1,54 @@
 # Agent SQL: how it works
 
 The agent can use SQL to answer questions about the music library.
-It does not run model-written SQL against the persistent library database: queries are checked first, run against a fresh in-memory copy of a subset of the library, and the copy is discarded after the call.
+It does not run model-written SQL against the persistent library database: after the request passes the active-account check, the application reads a limited set of library metadata into a fresh in-memory copy, runs the checked query there, and discards the copy after the call.
 
 ## Request path
 
 The system prompt describes two tools. `db_discovery` reports the schema the model may query; `db_query` requests one SQL statement. The model chooses whether the question needs a tool, and its reply must identify one of those tools in JSON.
 
-Signed-in users can also open the **SQL** tab beside Chat to write and run a query directly. It calls the same `db_query` implementation as the agent, so the parser checks, temporary sandbox, exposed columns, and result cap are identical; the SQL tab does not connect to the persistent library database.
+Signed-in users can also open the **SQL** tab beside Chat to write and run a query directly. It calls the same `db_query` implementation as the agent, so the parser checks, temporary sandbox, exposed columns, and result cap are identical; user-written SQL is not executed against the persistent library database.
 
 ```mermaid
 flowchart LR
     A[User asks about the library]
-    A --> B{Model chooses a tool<br/><i>not deterministic</i>}
+    A --> B{Active signed-in account?}
+    B -->|No| X[Reject: login required]
+    B -->|Yes| C[Resolve guest or permanent access]
+    C --> D{Model chooses a tool<br/>not deterministic}
 
-    B --> C[db_discovery]
-    B --> D[db_query + SQL<br/><i>model-generated; not deterministic</i>]
+    D --> E[db_discovery]
+    D --> F[db_query + SQL<br/>model-generated; not deterministic]
 
     subgraph DET1[DETERMINISTIC]
         direction LR
-        C --> E[Schema lookup]
-        D --> F[Parse + AST guard]
+        F --> H[Parse + AST guard]
 
-        F --> G[Refuse]
-        F --> H[Accept]
+        H --> I[Refuse]
+        H --> J[Accept]
 
-        E --> I
-        H --> I[Fresh in-memory DuckDB<br/><b>Copy ready-track metadata only</b>]
+        E --> K[Read ready-track metadata from persistent library DuckDB<br/>guest reads exclude profanity-marked tracks]
+        J --> K
+        K --> L[Fresh in-memory DuckDB<br/>Copy at most 20,000 rows of user-facing metadata]
+        L --> M[Schema lookup or run guarded query]
     end
 
-    I --> J[Schema / query result]
-    J --> K[Capped JSON to model]
+    M --> N[Schema / query result]
+    N --> O[Capped JSON to model]
 
     subgraph DET2[DETERMINISTIC]
         direction LR
-        K
+        O
     end
 
-    K --> L[Final answer<br/><i>not deterministic</i>]
+    O --> P[Final answer<br/>not deterministic]
 
     classDef default fill:#ffffff,stroke:#333333,color:#111111,stroke-width:1.5px;
     style DET1 fill:#ffffff,stroke:#333333,stroke-width:1.5px
     style DET2 fill:#ffffff,stroke:#333333,stroke-width:1.5px
 ```
 
-The separators mark the part the application can enforce and test: requests from the model are untrusted input, while SQL validation, sandboxing, and result caps are deterministic code. The model's final wording remains non-deterministic.
+The separators mark the part the application can enforce and test: the request handler checks that the account is active before the model is called, then SQL validation, the limited read from the persistent library, sandboxing, and result caps are deterministic code. Guest accounts see only tracks allowed by the guest visibility filter. The model's final wording remains non-deterministic.
 
 For `db_query`, the Rust code passes the SQL through `guard_read_only_sql` before DuckDB prepares it. Each database tool runs on Actix's blocking pool. A turn can make up to eight tool calls before the model is asked to answer with what it has.
 
