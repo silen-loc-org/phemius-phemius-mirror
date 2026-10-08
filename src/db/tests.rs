@@ -526,6 +526,25 @@ fn migration_adds_expiration_fields_to_existing_accounts_and_invites() {
 }
 
 #[test]
+fn migrations_are_idempotent_when_reopening_a_database() {
+    let path = std::env::temp_dir().join(format!("phemius-migration-{}.duckdb", Uuid::new_v4()));
+    let path = path.to_string_lossy().into_owned();
+    drop(open_database(&path, false, None).expect("initialize persistent DuckDB"));
+    let db = open_database(&path, false, None).expect("reopen and migrate persistent DuckDB");
+
+    let search_index: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM duckdb_indexes() WHERE index_name = 'songs_search_idx'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("look up search index after rerunning migrations");
+    assert_eq!(search_index, 1);
+    drop(db);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn migration_converts_song_years_to_nullable_smallints() {
     let db = Connection::open_in_memory().expect("open legacy in-memory DuckDB");
     db.execute_batch(

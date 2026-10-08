@@ -63,53 +63,58 @@ fn create_base_tables(connection: &Connection) -> Result<()> {
 fn migrate_auth_schema(connection: &Connection) -> Result<()> {
     // Existing databases have invites without an expiration timestamp. They
     // are treated as expired, while newly generated invitations get a deadline.
-    let _ = connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", []);
+    if !has_column(connection, "invites", "expires_at")? {
+        connection.execute("ALTER TABLE invites ADD COLUMN expires_at VARCHAR", [])?;
+    }
     // Permanent accounts have no expiry; guest accounts receive one at creation.
-    let _ = connection.execute("ALTER TABLE users ADD COLUMN expires_at VARCHAR", []);
+    if !has_column(connection, "users", "expires_at")? {
+        connection.execute("ALTER TABLE users ADD COLUMN expires_at VARCHAR", [])?;
+    }
     // Guest QR codes are reusable passes, not credentials for a pre-created
     // user. Preserve existing tokens and deadlines while removing their old
     // one-user association.
-    let guest_invite_user_id = connection.query_row(
-        "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'guest_invites' AND column_name = 'user_id'",
-        [],
-        |row| row.get::<_, i64>(0),
-    )? > 0;
-    if guest_invite_user_id {
+    if has_column(connection, "guest_invites", "user_id")? {
         connection.execute_batch("ALTER TABLE guest_invites DROP COLUMN user_id")?;
     }
     Ok(())
 }
 
 fn migrate_song_schema(connection: &Connection) -> Result<()> {
-    let legacy_mp3_rows = connection
-        .query_row(
-            "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'mime_type'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )?
-        > 0;
+    let legacy_mp3_rows = has_column(connection, "songs", "mime_type")?;
     // DuckDB won't alter a table while an index depends on it. This index is
     // recreated after all song schema migrations have completed.
     connection.execute_batch("DROP INDEX IF EXISTS songs_search_idx;")?;
     // Upgrade databases created before asynchronous FLAC ingest.
-    let _ = connection.execute(
-        "ALTER TABLE songs ADD COLUMN status VARCHAR DEFAULT 'ready'",
-        [],
-    );
-    let _ = connection.execute("ALTER TABLE songs ADD COLUMN profanity BOOLEAN", []);
-    let _ = connection.execute(
-        "ALTER TABLE songs ADD COLUMN profanity_keywords_checked BOOLEAN DEFAULT FALSE",
-        [],
-    );
-    let _ = connection.execute(
-        "ALTER TABLE songs ADD COLUMN profanity_llm_checked BOOLEAN DEFAULT FALSE",
-        [],
-    );
+    if !has_column(connection, "songs", "status")? {
+        connection.execute(
+            "ALTER TABLE songs ADD COLUMN status VARCHAR DEFAULT 'ready'",
+            [],
+        )?;
+    }
+    if !has_column(connection, "songs", "profanity")? {
+        connection.execute("ALTER TABLE songs ADD COLUMN profanity BOOLEAN", [])?;
+    }
+    if !has_column(connection, "songs", "profanity_keywords_checked")? {
+        connection.execute(
+            "ALTER TABLE songs ADD COLUMN profanity_keywords_checked BOOLEAN DEFAULT FALSE",
+            [],
+        )?;
+    }
+    if !has_column(connection, "songs", "profanity_llm_checked")? {
+        connection.execute(
+            "ALTER TABLE songs ADD COLUMN profanity_llm_checked BOOLEAN DEFAULT FALSE",
+            [],
+        )?;
+    }
     if legacy_mp3_rows {
         connection.execute("UPDATE songs SET status = 'processing'", [])?;
     }
-    let _ = connection.execute("ALTER TABLE songs DROP COLUMN mime_type", []);
-    let _ = connection.execute("ALTER TABLE songs DROP COLUMN filename", []);
+    if has_column(connection, "songs", "mime_type")? {
+        connection.execute("ALTER TABLE songs DROP COLUMN mime_type", [])?;
+    }
+    if has_column(connection, "songs", "filename")? {
+        connection.execute("ALTER TABLE songs DROP COLUMN filename", [])?;
+    }
     let year_type: String = connection.query_row(
         "SELECT data_type FROM information_schema.columns WHERE table_name = 'songs' AND column_name = 'year'",
         [],
@@ -127,4 +132,13 @@ fn migrate_song_schema(connection: &Connection) -> Result<()> {
     connection
         .execute_batch("CREATE INDEX IF NOT EXISTS songs_search_idx ON songs (artist, title);")?;
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> Result<bool> {
+    let count = connection.query_row(
+        "SELECT COUNT(*) FROM information_schema.columns WHERE table_name = ? AND column_name = ?",
+        [table, column],
+        |row| row.get::<_, i64>(0),
+    )?;
+    Ok(count > 0)
 }
