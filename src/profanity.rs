@@ -9,7 +9,7 @@ use crate::{
 };
 use actix_identity::Identity;
 use actix_web::{
-    Error, HttpResponse,
+    Error, HttpRequest, HttpResponse,
     http::header,
     web::{self, Data},
 };
@@ -52,6 +52,7 @@ impl Mode {
 pub async fn admin_page(
     state: Data<AppState>,
     identity: Option<Identity>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     if let Some(response) = admin_denial(&state, identity.as_ref())? {
         return Ok(response);
@@ -65,7 +66,12 @@ pub async fn admin_page(
         .lock()
         .map_err(|error| actix_web::error::ErrorInternalServerError(error.to_string()))?
         .clone();
-    Ok(profanity_response(&summary, job.as_ref(), None))
+    Ok(profanity_response(
+        &summary,
+        job.as_ref(),
+        None,
+        crate::views::is_htmx(&req),
+    ))
 }
 
 /// Starts a single background word-list or LLM classification pass.
@@ -84,6 +90,7 @@ pub async fn start_job(
             &summary,
             job.as_ref(),
             Some("Choose a valid classification mode."),
+            false,
         ));
     };
     if mode.uses_llm() && !state.inference.configured() {
@@ -93,6 +100,7 @@ pub async fn start_job(
             &summary,
             job.as_ref(),
             Some("The LLM review requires an inference endpoint."),
+            false,
         ));
     }
 
@@ -114,6 +122,7 @@ pub async fn start_job(
                 &summary,
                 job.as_ref(),
                 Some("A classification job is already running."),
+                false,
             ));
         }
         *job = Some(ProfanityJobStatus {
@@ -171,9 +180,15 @@ fn profanity_response(
     summary: &ProfanitySummary,
     job: Option<&ProfanityJobStatus>,
     error: Option<&str>,
+    is_htmx: bool,
 ) -> HttpResponse {
-    let body = profanity_markup(summary, job, error);
-    layout("Profanity scan", &body, true, true, true)
+    let panel = profanity_markup(summary, job, error);
+    let workspace = crate::views::admin_workspace("profanity", &panel);
+    if is_htmx {
+        crate::views::fragment("Profanity scan", workspace)
+    } else {
+        layout("Profanity scan", &workspace, true, true)
+    }
 }
 
 fn profanity_markup(

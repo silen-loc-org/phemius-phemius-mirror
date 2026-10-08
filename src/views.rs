@@ -3,28 +3,16 @@ use actix_web::HttpResponse;
 use maud::{DOCTYPE, Markup, html};
 
 /// Wraps page content in the site shell as an HTML response.
-pub fn layout(
-    title: &str,
-    body: &Markup,
-    logged_in: bool,
-    is_admin: bool,
-    can_edit_songs: bool,
-) -> HttpResponse {
+pub fn layout(title: &str, body: &Markup, logged_in: bool, is_admin: bool) -> HttpResponse {
     HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
-        .body(layout_markup(title, body, logged_in, is_admin, can_edit_songs).into_string())
+        .body(layout_markup(title, body, logged_in, is_admin).into_string())
 }
 
 /// The site shell: document head, asset links, header navigation, and page slot.
 ///
 /// Asset URLs carry the app version so a new release busts browser caches.
-pub fn layout_markup(
-    title: &str,
-    body: &Markup,
-    logged_in: bool,
-    is_admin: bool,
-    can_edit_songs: bool,
-) -> Markup {
+pub fn layout_markup(title: &str, body: &Markup, logged_in: bool, is_admin: bool) -> Markup {
     html! {
         (DOCTYPE)
         html lang="en" data-theme="eink-light" {
@@ -54,40 +42,10 @@ pub fn layout_markup(
                             ul class="menu menu-horizontal primary-nav-links" {
                                 @if logged_in {
                                     li { a href="/" { "Chat" } }
-                                    li {
-                                        details class="dropdown nav-dropdown" {
-                                            summary class="nav-group-label" { "Library" }
-                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
-                                                li { a href="/library" { "Your library" } }
-                                                @if can_edit_songs {
-                                                    li { a class="nav-add" href="/songs/new" { "+ Add music" } }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    li {
-                                        details class="dropdown nav-dropdown" {
-                                            summary class="nav-group-label" { "Docs" }
-                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
-                                                @if logged_in {
-                                                    li { a href="/docs" { "Agent SQL" } }
-                                                    li { a href="/docs?tab=about" { "About" } }
-                                                }
-                                                li { a href="/api-docs" { "API reference" } }
-                                            }
-                                        }
-                                    }
+                                    li { a href="/library" { "Library" } }
+                                    li { a href="/docs" { "Docs" } }
                                     @if is_admin {
-                                        li {
-                                            details class="dropdown nav-dropdown" {
-                                                summary class="nav-group-label" { "Admin" }
-                                                ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-52 p-2 shadow" {
-                                                    li { a href="/debug" { "Debug" } }
-                                                    li { a href="/admin/api-keys" { "API keys" } }
-                                                    li { a href="/admin/profanity" { "Profanity filter" } }
-                                                }
-                                            }
-                                        }
+                                        li { a href="/admin" { "Admin" } }
                                     }
                                     li {
                                         form class="account" method="post" action="/auth/logout" {
@@ -95,14 +53,7 @@ pub fn layout_markup(
                                         }
                                     }
                                 } @else {
-                                    li {
-                                        details class="dropdown nav-dropdown" {
-                                            summary class="nav-group-label" { "Docs" }
-                                            ul class="menu menu-sm dropdown-content bg-base-100 rounded-box z-20 mt-3 w-48 p-2 shadow" {
-                                                li { a href="/api-docs" { "API reference" } }
-                                            }
-                                        }
-                                    }
+                                    li { a href="/api-docs" { "API reference" } }
                                     li { a href="/auth/login" { "Log in" } }
                                 }
                                 li {
@@ -126,6 +77,75 @@ pub fn layout_markup(
     }
 }
 
+/// HTMX tab navigation shared by the pages in the library workspace.
+pub fn library_tabs(active: &str, can_edit_songs: bool) -> Markup {
+    html! {
+        nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Library sections" {
+            a role="tab" aria-selected=(active == "songs") class=(if active == "songs" { "tab tab-active" } else { "tab" }) href="/library" hx-get="/library" hx-target="#library-workspace" hx-swap="outerHTML" hx-push-url="true" { "Your library" }
+            @if can_edit_songs {
+                a role="tab" aria-selected=(active == "add-song") class=(if active == "add-song" { "tab tab-active" } else { "tab" }) href="/songs/new" hx-get="/songs/new" hx-target="#library-workspace" hx-swap="outerHTML" hx-push-url="true" { "Add music" }
+                a role="tab" aria-selected=(active == "import") class=(if active == "import" { "tab tab-active" } else { "tab" }) href="/library?tab=import" hx-get="/library?tab=import" hx-target="#library-workspace" hx-swap="outerHTML" hx-push-url="true" { "Import CSV" }
+            }
+        }
+    }
+}
+
+/// The replaceable library workspace, including its tabs and selected page.
+pub fn library_workspace(active: &str, content: &Markup, can_edit_songs: bool) -> Markup {
+    html! {
+        div id="library-workspace" {
+            (library_tabs(active, can_edit_songs))
+            div class="section-tab-panel" { (content) }
+        }
+    }
+}
+
+/// HTMX tab navigation shared by the administrator workspace.
+pub fn admin_workspace(active: &str, content: &Markup) -> Markup {
+    html! {
+        div id="admin-workspace" {
+            nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Admin sections" {
+                a role="tab" aria-selected=(active == "debug") class=(if active == "debug" { "tab tab-active" } else { "tab" }) href="/admin" hx-get="/admin" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Debug" }
+                a role="tab" aria-selected=(active == "api-keys") class=(if active == "api-keys" { "tab tab-active" } else { "tab" }) href="/admin/api-keys" hx-get="/admin/api-keys" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "API keys" }
+                a role="tab" aria-selected=(active == "profanity") class=(if active == "profanity" { "tab tab-active" } else { "tab" }) href="/admin/profanity" hx-get="/admin/profanity" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Profanity filter" }
+            }
+            div class="section-tab-panel" { (content) }
+        }
+    }
+}
+
+/// HTMX tab navigation shared by the documentation workspace.
+pub fn docs_workspace(active: &str, content: &Markup, can_access_private_docs: bool) -> Markup {
+    html! {
+        div id="docs-workspace" {
+            nav class="tabs tabs-border section-tabs" role="tablist" aria-label="Documentation sections" {
+                @if can_access_private_docs {
+                    a role="tab" aria-selected=(active == "agent-sql") class=(if active == "agent-sql" { "tab tab-active" } else { "tab" }) href="/docs" hx-get="/docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "Agent SQL" }
+                    a role="tab" aria-selected=(active == "about") class=(if active == "about" { "tab tab-active" } else { "tab" }) href="/docs?tab=about" hx-get="/docs?tab=about" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "About" }
+                }
+                a role="tab" aria-selected=(active == "api") class=(if active == "api" { "tab tab-active" } else { "tab" }) href="/api-docs" hx-get="/api-docs" hx-target="#docs-workspace" hx-swap="outerHTML" hx-push-url="true" { "API reference" }
+            }
+            div class="section-tab-panel" { (content) }
+        }
+    }
+}
+
+/// Returns whether the current request is an HTMX request.
+pub fn is_htmx(req: &actix_web::HttpRequest) -> bool {
+    req.headers().contains_key("HX-Request")
+}
+
+/// Returns a markup fragment without the shared document shell.
+pub fn fragment(title: &str, markup: Markup) -> HttpResponse {
+    let response = html! {
+        title { (title) " · Phemius" }
+        (markup)
+    };
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(response.into_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,56 +154,71 @@ mod tests {
     fn debug_navigation_is_admin_only() {
         let body = html! { p { "Page" } };
 
-        let member_page = layout_markup("Page", &body, true, false, true).into_string();
-        let admin_page = layout_markup("Page", &body, true, true, true).into_string();
+        let member_page = layout_markup("Page", &body, true, false).into_string();
+        let admin_page = layout_markup("Page", &body, true, true).into_string();
 
-        assert!(!member_page.contains("href=\"/debug\""));
+        assert!(!member_page.contains("href=\"/admin\""));
         assert!(!member_page.contains("href=\"/admin/api-keys\""));
         assert!(!member_page.contains("Profanity filter"));
-        assert!(!member_page.contains("summary class=\"nav-group-label\">Admin"));
-        assert!(admin_page.contains("href=\"/debug\""));
-        assert!(admin_page.contains("href=\"/admin/api-keys\""));
-        assert!(admin_page.contains("href=\"/admin/profanity\""));
-        assert!(admin_page.contains("summary class=\"nav-group-label\">Admin"));
+        assert!(admin_page.contains("href=\"/admin\">Admin"));
+        assert!(!admin_page.contains("dropdown"));
     }
 
     #[test]
-    fn navigation_groups_library_and_documentation_links() {
+    fn primary_navigation_links_to_pages_without_dropdowns() {
         let body = html! { p { "Page" } };
-        let member_page = layout_markup("Page", &body, true, false, true).into_string();
+        let member_page = layout_markup("Page", &body, true, false).into_string();
 
         assert!(member_page.contains("href=\"/\">Chat"));
-        assert!(member_page.contains("summary class=\"nav-group-label\">Library"));
-        assert!(member_page.contains("href=\"/library\">Your library"));
-        assert!(member_page.contains("href=\"/songs/new\">+ Add music"));
-        assert!(member_page.contains("summary class=\"nav-group-label\">Docs"));
-        assert!(member_page.contains("href=\"/docs\">Agent SQL"));
-        assert!(member_page.contains("href=\"/api-docs\">API reference"));
+        assert!(member_page.contains("href=\"/library\">Library"));
+        assert!(member_page.contains("href=\"/docs\">Docs"));
+        assert!(!member_page.contains("/songs/new"));
+        assert!(!member_page.contains("/docs?tab=about"));
+        assert!(!member_page.contains("dropdown"));
     }
 
     #[test]
-    fn add_music_navigation_is_hidden_for_guests() {
-        let body = html! { p { "Page" } };
-        let guest_page = layout_markup("Page", &body, true, false, false).into_string();
+    fn section_navigation_uses_htmx_tabs() {
+        let content = html! { p { "Panel" } };
+        let library = library_workspace("songs", &content, true).into_string();
+        let admin = admin_workspace("debug", &content).into_string();
+        let docs = docs_workspace("agent-sql", &content, true).into_string();
+        let public_docs = docs_workspace("api", &content, false).into_string();
 
-        assert!(!guest_page.contains("href=\"/songs/new\""));
+        assert!(library.contains("hx-get=\"/songs/new\""));
+        assert!(library.contains("hx-target=\"#library-workspace\""));
+        assert!(admin.contains("hx-get=\"/admin/api-keys\""));
+        assert!(admin.contains("hx-get=\"/admin/profanity\""));
+        assert!(docs.contains("hx-get=\"/docs?tab=about\""));
+        assert!(docs.contains("hx-get=\"/api-docs\""));
+        assert!(!public_docs.contains("/docs?tab=about"));
+        assert!(public_docs.contains("/api-docs"));
+        assert!(!library.contains("dropdown"));
+        assert!(!admin.contains("dropdown"));
+        assert!(!docs.contains("dropdown"));
+    }
+
+    #[test]
+    fn add_music_tab_is_hidden_for_guests() {
+        let guest_tabs = library_tabs("songs", false).into_string();
+
+        assert!(!guest_tabs.contains("/songs/new"));
     }
 
     #[test]
     fn public_navigation_keeps_api_docs_available_without_an_account() {
         let body = html! { p { "Page" } };
-        let public_page = layout_markup("Page", &body, false, false, false).into_string();
+        let public_page = layout_markup("Page", &body, false, false).into_string();
 
-        assert!(public_page.contains("summary class=\"nav-group-label\">Docs"));
         assert!(public_page.contains("href=\"/api-docs\">API reference"));
         assert!(!public_page.contains("href=\"/docs\""));
-        assert!(!public_page.contains("summary class=\"nav-group-label\">Admin"));
+        assert!(!public_page.contains("dropdown"));
     }
 
     #[test]
     fn theme_toggle_is_available_to_all_visitors() {
         let body = html! { p { "Page" } };
-        let guest_page = layout_markup("Page", &body, false, false, false).into_string();
+        let guest_page = layout_markup("Page", &body, false, false).into_string();
 
         assert!(guest_page.contains("data-theme=\"eink-light\""));
         assert!(guest_page.contains("/assets/theme.js?"));

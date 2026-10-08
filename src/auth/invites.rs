@@ -1,4 +1,4 @@
-use super::{active_user, forms::InviteForm, invites_enabled, is_admin, is_guest};
+use super::{active_user, forms::InviteForm, invites_enabled, is_admin};
 use crate::state::{AppState, database};
 use crate::views::layout;
 use actix_identity::Identity;
@@ -15,7 +15,6 @@ pub async fn invite_page(
         return Ok(HttpResponse::NotFound().finish());
     }
     let is_admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
     if !is_admin && state.config.invite_secret.is_none() {
         return Ok(if active_user(&state, identity.as_ref())?.is_some() {
             HttpResponse::Forbidden().body("Only the configured admin can create invitations.")
@@ -63,13 +62,7 @@ pub async fn invite_page(
             }
         }
     };
-    Ok(layout(
-        "Create an invite",
-        &body,
-        true,
-        is_admin,
-        can_edit_songs,
-    ))
+    Ok(layout("Create an invite", &body, true, is_admin))
 }
 
 pub async fn create_invite(
@@ -82,7 +75,6 @@ pub async fn create_invite(
         return Ok(HttpResponse::NotFound().finish());
     }
     let is_admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
     let secret_matches = state
         .config
         .invite_secret
@@ -127,11 +119,5 @@ pub async fn create_invite(
             }
         }
     };
-    Ok(layout(
-        "Invite created",
-        &body,
-        true,
-        is_admin,
-        can_edit_songs,
-    ))
+    Ok(layout("Invite created", &body, true, is_admin))
 }

@@ -1,11 +1,11 @@
 //! Standalone documentation pages, separate from the chat and debug workspaces.
 
 use crate::{
-    auth::{active_user, is_admin, is_guest},
+    auth::{active_user, is_admin},
     views::layout,
 };
 use actix_identity::Identity;
-use actix_web::{Error, HttpResponse, http::header, web, web::Data};
+use actix_web::{Error, HttpRequest, HttpResponse, http::header, web, web::Data};
 use maud::{Markup, PreEscaped, html};
 use serde::Deserialize;
 
@@ -19,6 +19,7 @@ pub async fn page(
     identity: Option<Identity>,
     query: web::Query<DocsQuery>,
     state: Data<crate::state::AppState>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::SeeOther()
@@ -26,7 +27,6 @@ pub async fn page(
             .finish());
     }
     let admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
 
     let about_tab = query.tab.as_deref() == Some("about");
     let title = if about_tab {
@@ -34,23 +34,23 @@ pub async fn page(
     } else {
         "Agent SQL documentation"
     };
-    Ok(layout(
-        title,
-        &documentation_page(about_tab),
-        true,
-        admin,
-        can_edit_songs,
-    ))
+    let body = documentation_page(about_tab);
+    let workspace =
+        crate::views::docs_workspace(if about_tab { "about" } else { "agent-sql" }, &body, true);
+    if crate::views::is_htmx(&req) {
+        return Ok(crate::views::fragment(title, workspace));
+    }
+    Ok(layout(title, &workspace, true, admin))
 }
 
 /// Serves the Song API reference as its own public documentation page.
 pub async fn api_page(
     identity: Option<Identity>,
     state: Data<crate::state::AppState>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     let logged_in = active_user(&state, identity.as_ref())?.is_some();
     let admin = is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !is_guest(&state, identity.as_ref())?;
     let documentation = render_markdown(include_str!("../docs/song-api.md"));
     let body = html! {
         section class="docs-page" aria-label="Song API documentation" {
@@ -67,7 +67,11 @@ pub async fn api_page(
             }
         }
     };
-    Ok(layout("Song API", &body, logged_in, admin, can_edit_songs))
+    let workspace = crate::views::docs_workspace("api", &body, logged_in);
+    if crate::views::is_htmx(&req) {
+        return Ok(crate::views::fragment("Song API", workspace));
+    }
+    Ok(layout("Song API", &workspace, logged_in, admin))
 }
 
 fn documentation_page(about_tab: bool) -> Markup {
@@ -88,10 +92,6 @@ fn documentation_page(about_tab: bool) -> Markup {
                     p class="eyebrow" { "PHEMIUS GUIDE" }
                     h1 { (title) }
                 }
-            }
-            nav class="tabs tabs-border debug-tabs" role="tablist" aria-label="Documentation tabs" {
-                a role="tab" aria-selected=(!about_tab) class=(if about_tab { "tab" } else { "tab tab-active" }) href="/docs" { "Agent SQL" }
-                a role="tab" aria-selected=(about_tab) class=(if about_tab { "tab tab-active" } else { "tab" }) href="/docs?tab=about" { "About" }
             }
             div class="agent-docs" {
                 section class="card card-border agent-doc-card" {
@@ -147,12 +147,15 @@ mod tests {
         let sql_page = documentation_page(false).into_string();
         let about_page = documentation_page(true).into_string();
 
-        assert!(sql_page.contains("href=\"/docs?tab=about\""));
+        assert!(
+            crate::views::docs_workspace("agent-sql", &documentation_page(false), true)
+                .into_string()
+                .contains("hx-get=\"/docs?tab=about\"")
+        );
         assert!(sql_page.contains("Agent SQL: how it works"));
         assert!(sql_page.contains("class=\"mermaid-diagram\""));
         assert!(sql_page.contains("<svg"));
         assert!(!sql_page.contains("language-mermaid"));
-        assert!(about_page.contains("href=\"/docs\""));
         assert!(about_page.contains("About Phemius"));
         assert!(!sql_page.contains("A conversation with your music."));
         assert!(

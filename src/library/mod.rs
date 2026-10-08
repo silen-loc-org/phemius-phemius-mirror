@@ -19,6 +19,7 @@ pub use csv_import::csv_import;
 #[derive(Deserialize)]
 pub struct SearchQuery {
     pub q: Option<String>,
+    pub tab: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,68 +49,80 @@ pub async fn library(
     let can_edit_songs = !guest;
     let admin = is_admin(&state, identity.as_ref())?;
     let query = search_term(&req);
-    let (songs, has_more) = {
-        let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
-        db::search_songs_page(&db, &query, 1, guest)
-            .map_err(actix_web::error::ErrorInternalServerError)?
-    };
-    let body = html! {
-        div class="page-head" {
-            div class="page-title" {
-                p class="eyebrow" { "THE COLLECTION" }
-                h1 { "Your library" }
+    let selected_tab = web::Query::<SearchQuery>::from_query(req.query_string())
+        .ok()
+        .and_then(|query| query.into_inner().tab)
+        .filter(|tab| tab == "import" && can_edit_songs)
+        .map_or("songs", |_| "import");
+    let body = if selected_tab == "import" {
+        csv_import_markup(&state)
+    } else {
+        let (songs, has_more) = {
+            let db = database(&state).map_err(actix_web::error::ErrorInternalServerError)?;
+            db::search_songs_page(&db, &query, 1, guest)
+                .map_err(actix_web::error::ErrorInternalServerError)?
+        };
+        html! {
+            div class="page-head" {
+                div class="page-title" {
+                    p class="eyebrow" { "THE COLLECTION" }
+                    h1 { "Your library" }
+                }
             }
-            div class="page-actions" {
-                    @if can_edit_songs {
-                        details class="csv-import-disclosure" {
-                            summary class="btn btn-outline btn-sm" { "Import CSV" }
-                            section class="card card-border csv-import-card" aria-labelledby="csv-import-title" {
-                                div class="card-body gap-3" {
-                                    div {
-                                        h2 class="card-title" id="csv-import-title" { "Import songs from CSV" }
-                                        p class="opacity-70" { "Choose a CSV file and preview the detected columns. Extra columns are ignored." }
-                                    }
-                                    @if !state.inference.configured() {
-                                        div class="alert alert-warning" role="status" { "CSV column matching requires inference to be configured." }
-                                    }
-                                    form id="csv-import-form" hx-post="/songs/import" hx-target="#csv-import-preview" hx-swap="innerHTML" hx-encoding="multipart/form-data" hx-indicator="#csv-preview-loading" {
-                                        div class="field" {
-                                            label class="label" for="csv-file" { "CSV file" }
-                                            input class="file-input file-input-sm" id="csv-file" type="file" name="csv_file" accept=".csv,text/csv" required;
-                                            p class="field-hint" { "Supports headered or headerless CSV files up to 5 MB." }
-                                        }
-                                        div class="form-actions" {
-                                            button class="btn btn-primary btn-sm" type="submit" disabled[!state.inference.configured()] {
-                                            span class="loading loading-spinner loading-xs htmx-indicator" id="csv-preview-loading" aria-hidden="true" {}
-                                                "Preview columns"
-                                            }
-                                        }
-                                        div id="csv-import-preview" aria-live="polite" {}
-                                    }
-                                }
+            form class="library-search join" method="get" action="/library" {
+                input class="input join-item" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
+                button class="btn btn-outline join-item" type="submit" { "Search" }
+            }
+            div id="library-results" aria-live="polite" {
+                (library_results(&songs, &query, has_more, 1, can_edit_songs))
+            }
+        }
+    };
+    let workspace = crate::views::library_workspace(selected_tab, &body, can_edit_songs);
+    let page_title = if selected_tab == "import" {
+        "Import CSV"
+    } else {
+        "Your music library"
+    };
+    if crate::views::is_htmx(&req) {
+        return Ok(crate::views::fragment(page_title, workspace));
+    }
+    Ok(layout(page_title, &workspace, true, admin))
+}
+
+fn csv_import_markup(state: &AppState) -> Markup {
+    html! {
+        section class="docs-page csv-import-page" aria-label="Import songs from CSV" {
+            div class="page-head" {
+                div class="page-title" {
+                    p class="eyebrow" { "THE COLLECTION" }
+                    h1 { "Import songs from CSV" }
+                }
+            }
+            section class="card card-border csv-import-card" {
+                div class="card-body gap-3" {
+                    p class="opacity-70" { "Choose a CSV file and preview the detected columns. Extra columns are ignored." }
+                    @if !state.inference.configured() {
+                        div class="alert alert-warning" role="status" { "CSV column matching requires inference to be configured." }
+                    }
+                    form id="csv-import-form" hx-post="/songs/import" hx-target="#csv-import-preview" hx-swap="innerHTML" hx-encoding="multipart/form-data" hx-indicator="#csv-preview-loading" {
+                        div class="field" {
+                            label class="label" for="csv-file" { "CSV file" }
+                            input class="file-input file-input-sm" id="csv-file" type="file" name="csv_file" accept=".csv,text/csv" required;
+                            p class="field-hint" { "Supports headered or headerless CSV files up to 5 MB." }
+                        }
+                        div class="form-actions" {
+                            button class="btn btn-primary btn-sm" type="submit" disabled[!state.inference.configured()] {
+                                span class="loading loading-spinner loading-xs htmx-indicator" id="csv-preview-loading" aria-hidden="true" {}
+                                "Preview columns"
                             }
                         }
+                        div id="csv-import-preview" aria-live="polite" {}
                     }
-                    @if can_edit_songs {
-                        a class="btn btn-primary btn-sm" href="/songs/new" { "+ Add a song" }
-                    }
+                }
             }
         }
-        form class="library-search join" method="get" action="/" {
-            input class="input join-item" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
-            button class="btn btn-outline join-item" type="submit" { "Search" }
-        }
-        div id="library-results" aria-live="polite" {
-            (library_results(&songs, &query, has_more, 1, can_edit_songs))
-        }
-    };
-    Ok(layout(
-        "Your music library",
-        &body,
-        true,
-        admin,
-        can_edit_songs,
-    ))
+    }
 }
 
 pub async fn library_search(

@@ -7,7 +7,7 @@ use crate::{
 };
 use actix_identity::Identity;
 use actix_web::{
-    Error, HttpResponse,
+    Error, HttpRequest, HttpResponse,
     http::header,
     web::{self, Data},
 };
@@ -31,6 +31,7 @@ pub struct YouTubeMetadataRequest {
 pub async fn new_song_page(
     state: Data<AppState>,
     identity: Option<Identity>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     if active_user(&state, identity.as_ref())?.is_none() {
         return Ok(HttpResponse::SeeOther()
@@ -90,7 +91,11 @@ pub async fn new_song_page(
             }
         }
     };
-    Ok(layout("Add a song", &body, true, admin, true))
+    let workspace = crate::views::library_workspace("add-song", &body, true);
+    if crate::views::is_htmx(&req) {
+        return Ok(crate::views::fragment("Add a song", workspace));
+    }
+    Ok(layout("Add a song", &workspace, true, admin))
 }
 
 /// Looks up metadata for one `YouTube` video. Playlist parameters are ignored
@@ -209,7 +214,7 @@ pub async fn edit_song_page(
             }
         }
     };
-    Ok(layout("Edit song", &body, true, admin, true))
+    Ok(layout("Edit song", &body, true, admin))
 }
 
 pub async fn update_song(

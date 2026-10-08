@@ -51,7 +51,7 @@ pub async fn signup_page(
             }
         }
     };
-    Ok(layout("Create account", &body, false, false, false))
+    Ok(layout("Create account", &body, false, false))
 }
 
 pub async fn signup(

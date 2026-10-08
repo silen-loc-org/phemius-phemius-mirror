@@ -6,7 +6,7 @@ use crate::{
 };
 use actix_identity::Identity;
 use actix_web::{
-    Error, HttpResponse,
+    Error, HttpRequest, HttpResponse,
     http::header,
     web::{self, Data},
 };
@@ -24,6 +24,7 @@ pub async fn debug_page(
     state: Data<AppState>,
     identity: Option<Identity>,
     query: web::Query<PageQuery>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     let Some(user_id) = active_user(&state, identity.as_ref())? else {
         return Ok(HttpResponse::SeeOther()
@@ -67,8 +68,8 @@ pub async fn debug_page(
         }
         @if admin {
             nav class="tabs tabs-border debug-tabs" role="tablist" aria-label="Debug sections" {
-                a role="tab" aria-selected=(!users_tab) class=(if users_tab { "tab" } else { "tab tab-active" }) href="/debug" { "Conversations" }
-                a role="tab" aria-selected=(users_tab) class=(if users_tab { "tab tab-active" } else { "tab" }) href="/debug?tab=users" { "Users" }
+                a role="tab" aria-selected=(!users_tab) class=(if users_tab { "tab" } else { "tab tab-active" }) href="/admin" hx-get="/admin" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Conversations" }
+                a role="tab" aria-selected=(users_tab) class=(if users_tab { "tab tab-active" } else { "tab" }) href="/admin?tab=users" hx-get="/admin?tab=users" hx-target="#admin-workspace" hx-swap="outerHTML" hx-push-url="true" { "Users" }
             }
         }
         @if users_tab {
@@ -100,17 +101,16 @@ pub async fn debug_page(
             }
         }
     };
-    Ok(layout(
-        if users_tab {
-            "Manage users"
-        } else {
-            "AI conversation debug"
-        },
-        &body,
-        true,
-        true,
-        true,
-    ))
+    let workspace = crate::views::admin_workspace("debug", &body);
+    let title = if users_tab {
+        "Manage users"
+    } else {
+        "AI conversation debug"
+    };
+    if crate::views::is_htmx(&req) {
+        return Ok(crate::views::fragment(title, workspace));
+    }
+    Ok(layout(title, &workspace, true, true))
 }
 
 fn song_storage_stats(usage: &db::SongStorageUsage) -> Markup {

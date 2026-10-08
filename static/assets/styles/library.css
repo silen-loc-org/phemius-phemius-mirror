@@ -48,33 +48,8 @@
   margin-bottom: 0.4rem;
 }
 
-.page-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.55rem;
-}
-
-.csv-import-disclosure {
-  position: relative;
-}
-
-.csv-import-disclosure > summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.csv-import-disclosure > summary::-webkit-details-marker {
-  display: none;
-}
-
 .csv-import-card {
-  position: absolute;
-  z-index: 10;
-  top: calc(100% + 0.65rem);
-  right: 0;
-  width: min(28rem, calc(100vw - 2rem));
+  width: min(100%, 40rem);
   box-shadow: var(--paper-shadow);
 }
 

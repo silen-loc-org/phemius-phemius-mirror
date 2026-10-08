@@ -36,14 +36,11 @@ pub async fn page(
     }
 
     let admin = is_admin(&state, identity.as_ref())?;
-    let guest = is_guest(&state, identity.as_ref())?;
-    let can_edit_songs = !guest;
     Ok(layout(
         "SQL",
         &sql_workspace(STARTER_QUERY, None),
         true,
         admin,
-        can_edit_songs,
     ))
 }
 
@@ -61,7 +58,6 @@ pub async fn query(
     }
     let admin = is_admin(&state, identity.as_ref())?;
     let guest = is_guest(&state, identity.as_ref())?;
-    let can_edit_songs = !guest;
 
     let sql = form.query.trim().to_string();
     let output = ToolCall::Query { sql: sql.clone() }
@@ -80,7 +76,6 @@ pub async fn query(
         &sql_workspace(&sql, Some(results)),
         true,
         admin,
-        can_edit_songs,
     ))
 }
 

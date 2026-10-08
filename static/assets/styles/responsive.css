@@ -44,8 +44,7 @@
     justify-content: center;
   }
 
-  .primary-nav-links > li > a:not(.btn),
-  .primary-nav-links > li > details > summary {
+  .primary-nav-links > li > a:not(.btn) {
     font-size: 0.72rem;
     padding-inline: clamp(0.2rem, 1.2vw, 0.45rem);
   }

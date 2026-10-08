@@ -121,6 +121,7 @@ async fn main() -> std::io::Result<()> {
             )
             .route("/admin/api-keys", web::get().to(api::api_keys_page))
             .route("/admin/api-keys", web::post().to(api::create_api_key))
+            .route("/admin", web::get().to(chat::debug_page))
             .route("/admin/profanity", web::get().to(profanity::admin_page))
             .route("/admin/profanity", web::post().to(profanity::start_job))
             .route(
@@ -192,16 +193,9 @@ async fn home(state: Data<AppState>, identity: Option<Identity>) -> Result<HttpR
                 }
             }
         };
-        return Ok(views::layout(
-            "Your music library",
-            &body,
-            false,
-            false,
-            false,
-        ));
+        return Ok(views::layout("Your music library", &body, false, false));
     }
     let admin = auth::is_admin(&state, identity.as_ref())?;
-    let can_edit_songs = !auth::is_guest(&state, identity.as_ref())?;
     let body = chat::chat_page(state.inference.configured());
-    Ok(views::layout("Chat", &body, true, admin, can_edit_songs))
+    Ok(views::layout("Chat", &body, true, admin))
 }

@@ -340,12 +340,19 @@ pub async fn api_keys_page(
     state: Data<AppState>,
     identity: Option<Identity>,
     query: web::Query<ApiKeysQuery>,
+    req: HttpRequest,
 ) -> Result<HttpResponse, Error> {
     if let Some(response) = admin_denial(&state, identity.as_ref())? {
         return Ok(response);
     }
     let keys = load_api_keys(&state)?;
-    Ok(keys_response(&keys, query.notice.as_deref(), None, None))
+    Ok(keys_response(
+        &keys,
+        query.notice.as_deref(),
+        None,
+        None,
+        crate::views::is_htmx(&req),
+    ))
 }
 
 /// Creates a key and returns its secret only in this response.
@@ -365,6 +372,7 @@ pub async fn create_api_key(
             None,
             None,
             Some("Enter a key name of 1–80 characters."),
+            false,
         ));
     }
 
@@ -378,7 +386,7 @@ pub async fn create_api_key(
             .map_err(actix_web::error::ErrorInternalServerError)?;
     }
     let keys = load_api_keys(&state)?;
-    Ok(keys_response(&keys, None, Some(&secret), None))
+    Ok(keys_response(&keys, None, Some(&secret), None, false))
 }
 
 /// Revokes an active key. Revoked keys cannot be re-enabled.
@@ -429,9 +437,15 @@ fn keys_response(
     notice: Option<&str>,
     generated_secret: Option<&str>,
     error: Option<&str>,
+    is_htmx: bool,
 ) -> HttpResponse {
-    let body = api_keys_markup(keys, notice, generated_secret, error);
-    let mut response = layout("API keys", &body, true, true, true);
+    let panel = api_keys_markup(keys, notice, generated_secret, error);
+    let workspace = crate::views::admin_workspace("api-keys", &panel);
+    let mut response = if is_htmx {
+        crate::views::fragment("API keys", workspace)
+    } else {
+        layout("API keys", &workspace, true, true)
+    };
     if generated_secret.is_some() {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
