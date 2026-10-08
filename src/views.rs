@@ -64,7 +64,6 @@ pub fn layout_markup(title: &str, body: &Markup, logged_in: bool, is_admin: bool
                                         svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="theme-toggle-icon" data-theme-icon="moon" aria-hidden="true" {
                                             path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.598.748-3.752A9.753 9.753 0 0 0 3 10.5c0 5.385 4.365 9.75 9.75 9.75a9.753 9.753 0 0 0 8.999-5.248Z";
                                         }
-                                        span class="theme-toggle-label" { "Dark" }
                                     }
                                 }
                             }
@@ -226,5 +225,6 @@ mod tests {
         assert!(guest_page.contains("data-theme-icon=\"sun\""));
         assert!(guest_page.contains("data-theme-icon=\"moon\""));
         assert!(guest_page.contains("Switch to dark mode"));
+        assert!(!guest_page.contains("theme-toggle-label"));
     }
 }

@@ -63,12 +63,6 @@ pub async fn library(
                 .map_err(actix_web::error::ErrorInternalServerError)?
         };
         html! {
-            div class="page-head" {
-                div class="page-title" {
-                    p class="eyebrow" { "THE COLLECTION" }
-                    h1 { "Your library" }
-                }
-            }
             form class="library-search join" method="get" action="/library" {
                 input class="input join-item" type="search" name="q" placeholder="Search titles, artists, albums…" value=(query) aria-label="Search songs" hx-get="/songs/search" hx-target="#library-results" hx-trigger="input changed delay:250ms, search" hx-swap="innerHTML";
                 button class="btn btn-outline join-item" type="submit" { "Search" }

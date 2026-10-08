@@ -74,7 +74,7 @@ pub async fn debug_page(
         }
         @if users_tab {
             p class="page-meta" { "Manage accounts on this instance. Removing an account also deletes its saved conversations." }
-            a class="btn btn-primary invite-users-button" href="/auth/invites" { "Invite a guest" }
+            a class="btn btn-outline invite-users-button" href="/auth/invites" { "Invite a guest" }
             @match query.notice.as_deref() {
                 Some("password-reset") => div class="alert alert-success debug-notice" role="status" { "Password updated." },
                 Some("user-removed") => div class="alert alert-success debug-notice" role="status" { "User and saved conversations removed." },

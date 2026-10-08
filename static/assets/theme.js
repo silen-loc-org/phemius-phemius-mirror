@@ -23,7 +23,6 @@
       toggle.setAttribute("aria-label", `Switch to ${action} mode`);
       toggle.setAttribute("title", `Switch to ${action} mode`);
       toggle.setAttribute("aria-pressed", String(isDark));
-      toggle.querySelector(".theme-toggle-label").textContent = isDark ? "Light" : "Dark";
       toggle.querySelector('[data-theme-icon="sun"]').hidden = !isDark;
       toggle.querySelector('[data-theme-icon="moon"]').hidden = isDark;
     };
