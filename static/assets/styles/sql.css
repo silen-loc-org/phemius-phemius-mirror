@@ -8,7 +8,7 @@
   gap: 1.25rem;
   padding: 1.5rem 0 1.1rem;
   overflow: auto;
-  scrollbar-color: rgba(92, 119, 103, 0.3) transparent;
+  scrollbar-color: var(--color-base-300) transparent;
   scrollbar-width: thin;
 }
 
@@ -35,7 +35,7 @@
 .sql-empty h1,
 .sql-result-head h1 {
   margin: 0;
-  color: #304849;
+  color: var(--color-base-content);
   font-size: clamp(1.8rem, 4vw, 2.35rem);
   line-height: 1.2;
 }
@@ -43,7 +43,7 @@
 .sql-empty > p:last-child {
   max-width: 34rem;
   margin: 0.85rem 0 0;
-  color: #718078;
+  color: var(--muted);
   font-size: 0.92rem;
   line-height: 1.65;
 }
@@ -102,7 +102,7 @@
 
 .sql-result-kicker {
   margin: 0 0 0.25rem;
-  color: #6a8965;
+  color: var(--muted);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 0.64rem;
   font-weight: 600;
@@ -131,8 +131,8 @@
   overflow-x: auto;
   border: 1px solid var(--color-base-300);
   border-radius: var(--radius-field);
-  background: #f6f2e8;
-  color: #40544e;
+  background: var(--color-base-200);
+  color: var(--color-base-content);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 0.76rem;
   white-space: pre-wrap;
@@ -150,7 +150,7 @@
 }
 
 .sql-table th {
-  color: #40544e;
+  color: var(--color-base-content);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 0.7rem;
   white-space: nowrap;
@@ -174,4 +174,3 @@
   gap: 0.4rem;
   margin: 0.7rem 0 0;
 }
-

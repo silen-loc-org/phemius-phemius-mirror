@@ -3,36 +3,11 @@
   min-height: min(64vh, 640px);
   overflow: hidden;
   padding: 3rem 1.25rem;
-  border: 1px solid #c7d2c1;
+  border: 1px solid var(--line);
   border-radius: var(--radius-box);
-  background:
-    radial-gradient(ellipse at 50% 42%, rgba(255, 254, 249, 0.97), rgba(247, 246, 229, 0.75) 58%, rgba(220, 235, 226, 0.68)),
-    #fffdf6;
-  box-shadow: 0 18px 48px rgba(72, 82, 57, 0.1);
+  background: var(--color-base-100);
+  box-shadow: var(--paper-shadow);
   text-align: center;
-}
-
-.guest-landing::before,
-.guest-landing::after {
-  position: absolute;
-  aspect-ratio: 1;
-  background: url("/assets/music-spell.svg") center / contain no-repeat;
-  content: "";
-  opacity: 0.12;
-  pointer-events: none;
-}
-
-.guest-landing::before {
-  top: 8%;
-  left: 8%;
-  width: clamp(4rem, 10vw, 8rem);
-  transform: rotate(-12deg);
-}
-
-.guest-landing::after {
-  right: 8%;
-  bottom: 7%;
-  width: clamp(5rem, 11vw, 9rem);
 }
 
 .guest-landing .hero-content {
@@ -53,19 +28,19 @@
 .guest-landing h1 {
   max-width: 45rem;
   margin: 0.15rem 0 0.8rem;
-  color: #2d4d4c;
+  color: var(--color-base-content);
   font-size: clamp(2.25rem, 5.8vw, 4.25rem);
   line-height: 1.06;
 }
 
 .guest-landing .eyebrow {
-  color: #648454;
+  color: var(--muted);
 }
 
 .guest-intro {
   max-width: 34rem;
   margin: 0;
-  color: #64736c;
+  color: var(--muted);
   font-size: 1rem;
   line-height: 1.75;
 }
@@ -89,7 +64,7 @@
 
 .login-intro h1 {
   margin: 0;
-  color: #304849;
+  color: var(--color-base-content);
   font-size: clamp(2rem, 7vw, 2.65rem);
   line-height: 1.1;
 }
@@ -114,4 +89,3 @@
   font-size: 0.82rem;
   text-align: center;
 }
-

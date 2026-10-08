@@ -40,7 +40,7 @@
   padding: 0.8rem;
   border: 1px solid var(--color-base-300);
   border-radius: var(--radius-box);
-  background: white;
+  background: var(--color-base-100);
 }
 
 .guest-qr svg {
@@ -138,10 +138,10 @@
   margin: 0.65rem 0 0;
   padding: 0.8rem;
   overflow: auto;
-  border: 1px solid #d8cfbc;
+  border: 1px solid var(--color-base-300);
   border-radius: var(--radius-box);
-  background: #f6f2e8;
-  color: #40544e;
+  background: var(--color-base-200);
+  color: var(--color-base-content);
   font-size: 0.72rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -152,4 +152,3 @@
   color: var(--muted);
   text-align: center;
 }
-

@@ -86,16 +86,6 @@
     padding-left: 1rem;
   }
 
-  .guest-landing::before {
-    top: 5%;
-    left: 3%;
-  }
-
-  .guest-landing::after {
-    right: 3%;
-    bottom: 4%;
-  }
-
   .chat-page {
     padding: 0.55rem 0.75rem calc(0.8rem + env(safe-area-inset-bottom));
   }
@@ -112,7 +102,6 @@
 
   .chat-composer {
     padding-left: 0.8rem;
-    border-radius: 0.95rem;
   }
 
   .chat-message-user .chat-message-content {

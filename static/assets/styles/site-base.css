@@ -1,35 +1,79 @@
 :root,
-[data-theme="scholastic"] {
+[data-theme="eink-light"] {
   color-scheme: light;
-  --color-base-100: #fffdf6;
-  --color-base-200: #f4efdf;
-  --color-base-300: #e7ddc6;
-  --color-base-content: #263b40;
-  --color-primary: #3989a1;
-  --color-primary-content: #fffdf6;
-  --color-secondary: #cf765d;
-  --color-secondary-content: #fffdf6;
-  --color-accent: #69915b;
-  --color-accent-content: #fffdf6;
-  --color-neutral: #32484a;
-  --color-neutral-content: #fffdf6;
-  --color-info: #71acc0;
-  --color-success: #69915b;
-  --color-warning: #e1b84f;
-  --color-error: #b95542;
-  --radius-selector: 0.25rem;
-  --radius-field: 0.375rem;
-  --radius-box: 0.5rem;
-  --size-selector: 0.21875rem;
-  --size-field: 0.21875rem;
+  --color-base-100: #f7f7f2;
+  --color-base-200: #ecece6;
+  --color-base-300: #d5d5ce;
+  --color-base-content: #191a16;
+  --color-primary: #292a25;
+  --color-primary-content: #f7f7f2;
+  --color-secondary: #55564f;
+  --color-secondary-content: #f7f7f2;
+  --color-accent: #41423c;
+  --color-accent-content: #f7f7f2;
+  --color-neutral: #292a25;
+  --color-neutral-content: #f7f7f2;
+  --color-info: #51524c;
+  --color-info-content: #f7f7f2;
+  --color-success: #41423c;
+  --color-success-content: #f7f7f2;
+  --color-warning: #55564f;
+  --color-warning-content: #f7f7f2;
+  --color-error: #494943;
+  --color-error-content: #f7f7f2;
+  --radius-selector: 0.15rem;
+  --radius-field: 0.15rem;
+  --radius-box: 0.25rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
   --depth: 0;
-  --ink: #263b40;
-  --muted: #667572;
-  --faint: #8b9386;
-  --line: #ded5c2;
-  --paper: #fffdf6;
-  --paper-shadow: 0 12px 30px rgba(74, 66, 43, 0.07);
+  --noise: 0;
+  --ink: #191a16;
+  --muted: #55564f;
+  --faint: #70716a;
+  --line: #d5d5ce;
+  --paper: #f7f7f2;
+  --paper-shadow: none;
   font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+[data-theme="eink-dark"] {
+  color-scheme: dark;
+  --color-base-100: #191a17;
+  --color-base-200: #242520;
+  --color-base-300: #3a3b35;
+  --color-base-content: #e9e9e2;
+  --color-primary: #deded7;
+  --color-primary-content: #191a17;
+  --color-secondary: #c4c4bc;
+  --color-secondary-content: #191a17;
+  --color-accent: #d0d0c8;
+  --color-accent-content: #191a17;
+  --color-neutral: #deded7;
+  --color-neutral-content: #191a17;
+  --color-info: #c4c4bc;
+  --color-info-content: #191a17;
+  --color-success: #d0d0c8;
+  --color-success-content: #191a17;
+  --color-warning: #c4c4bc;
+  --color-warning-content: #191a17;
+  --color-error: #c4c4bc;
+  --color-error-content: #191a17;
+  --radius-selector: 0.15rem;
+  --radius-field: 0.15rem;
+  --radius-box: 0.25rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+  --ink: #e9e9e2;
+  --muted: #c4c4bc;
+  --faint: #a5a69e;
+  --line: #3a3b35;
+  --paper: #191a17;
+  --paper-shadow: none;
 }
 
 *,
@@ -41,7 +85,7 @@
 html {
   min-width: 320px;
   font-size: 15px;
-  background: #f2eddf;
+  background: var(--color-base-100);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -50,26 +94,11 @@ body {
   min-height: 100vh;
   margin: 0;
   overflow-x: hidden;
-  background:
-    radial-gradient(ellipse at 8% 9%, rgba(132, 182, 194, 0.2), transparent 23rem),
-    radial-gradient(ellipse at 94% 42%, rgba(221, 194, 112, 0.15), transparent 26rem),
-    repeating-linear-gradient(0deg, rgba(117, 103, 70, 0.022) 0, rgba(117, 103, 70, 0.022) 1px, transparent 1px, transparent 4px),
-    #f2eddf;
+  background: var(--color-base-100);
   color: var(--ink);
   font-size: 0.95rem;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
-}
-
-body::before {
-  position: fixed;
-  z-index: -1;
-  inset: 0;
-  background-image: radial-gradient(rgba(70, 90, 75, 0.1) 0.55px, transparent 0.7px);
-  background-size: 5px 5px;
-  content: "";
-  opacity: 0.28;
-  pointer-events: none;
 }
 
 a {
@@ -107,10 +136,8 @@ h3,
   position: sticky;
   z-index: 10;
   top: 0;
-  border-bottom: 1px solid rgba(97, 112, 96, 0.2);
-  background: rgba(255, 253, 246, 0.93);
-  box-shadow: 0 3px 14px rgba(64, 61, 43, 0.045);
-  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+  background: var(--color-base-100);
 }
 
 .header-inner {
@@ -166,6 +193,22 @@ h3,
   align-items: center;
   gap: 0.15rem;
   padding: 0;
+}
+
+.theme-toggle {
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.theme-toggle-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 auto;
+}
+
+.dropdown-content,
+.stats {
+  box-shadow: none;
 }
 
 .nav-group-label {

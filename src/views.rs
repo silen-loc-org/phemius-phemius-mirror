@@ -27,7 +27,7 @@ pub fn layout_markup(
 ) -> Markup {
     html! {
         (DOCTYPE)
-        html lang="en" data-theme="scholastic" {
+        html lang="en" data-theme="eink-light" {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
@@ -35,6 +35,7 @@ pub fn layout_markup(
                 title { (title) " · Phemius" }
                 link rel="preconnect" href="https://fonts.googleapis.com";
                 link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous";
+                script src=(format!("/assets/theme.js?v={APP_VERSION}")) {};
                 link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600;7..72,700&display=swap";
                 link rel="stylesheet" href=(format!("/assets/daisyui.css?v={APP_VERSION}"));
                 link rel="stylesheet" href=(format!("/assets/app.css?v={APP_VERSION}"));
@@ -104,6 +105,17 @@ pub fn layout_markup(
                                     }
                                     li { a href="/auth/login" { "Log in" } }
                                 }
+                                li {
+                                    button class="btn btn-ghost btn-sm theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false" {
+                                        svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="theme-toggle-icon" data-theme-icon="sun" hidden aria-hidden="true" {
+                                            path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z";
+                                        }
+                                        svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="theme-toggle-icon" data-theme-icon="moon" aria-hidden="true" {
+                                            path stroke-linecap="round" stroke-linejoin="round" d="M21.752 15.002A9.718 9.718 0 0 1 18 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.598.748-3.752A9.753 9.753 0 0 0 3 10.5c0 5.385 4.365 9.75 9.75 9.75a9.753 9.753 0 0 0 8.999-5.248Z";
+                                        }
+                                        span class="theme-toggle-label" { "Dark" }
+                                    }
+                                }
                             }
                         }
                     }
@@ -166,5 +178,18 @@ mod tests {
         assert!(public_page.contains("href=\"/api-docs\">API reference"));
         assert!(!public_page.contains("href=\"/docs\""));
         assert!(!public_page.contains("summary class=\"nav-group-label\">Admin"));
+    }
+
+    #[test]
+    fn theme_toggle_is_available_to_all_visitors() {
+        let body = html! { p { "Page" } };
+        let guest_page = layout_markup("Page", &body, false, false, false).into_string();
+
+        assert!(guest_page.contains("data-theme=\"eink-light\""));
+        assert!(guest_page.contains("/assets/theme.js?"));
+        assert!(guest_page.contains("data-theme-toggle"));
+        assert!(guest_page.contains("data-theme-icon=\"sun\""));
+        assert!(guest_page.contains("data-theme-icon=\"moon\""));
+        assert!(guest_page.contains("Switch to dark mode"));
     }
 }

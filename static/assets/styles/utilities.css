@@ -44,7 +44,6 @@ button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 3px solid rgba(57, 137, 161, 0.48);
+  outline: 2px solid var(--color-base-content);
   outline-offset: 3px;
 }
-

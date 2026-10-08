@@ -6,7 +6,7 @@
   flex-direction: column;
   align-items: center;
   padding: 0.9rem 1.5rem 1.35rem;
-  background: #f6f5f0;
+  background: var(--color-base-100);
 }
 
 .workspace-tabs {
@@ -27,7 +27,6 @@
   padding: 1.5rem 0 1.1rem;
   overflow-y: auto;
   scroll-behavior: smooth;
-  scrollbar-color: rgba(92, 119, 103, 0.3) transparent;
+  scrollbar-color: var(--color-base-300) transparent;
   scrollbar-width: thin;
 }
-

@@ -51,6 +51,10 @@ pub async fn static_asset(state: Data<AppState>, path: web::Path<String>) -> Htt
             "text/javascript; charset=utf-8",
             include_bytes!("../static/assets/youtube.js"),
         ),
+        "theme.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../static/assets/theme.js"),
+        ),
         "guest-invite.js" => (
             "text/javascript; charset=utf-8",
             include_bytes!("../static/assets/guest-invite.js"),
