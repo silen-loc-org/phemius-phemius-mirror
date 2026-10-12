@@ -62,6 +62,7 @@ pub(crate) fn run_turn(
         }];
         history.extend(messages);
         let mut tool_trace = Vec::new();
+        let tool_session = tools::SandboxSession::default();
 
         for round in 0..MAX_TOOL_ROUNDS {
             let mut reply = String::new();
@@ -95,7 +96,7 @@ pub(crate) fn run_turn(
                 }
                 let label = call.to_string();
                 log::info!("Chat agent calls {label} (round {})", round + 1);
-                let tools::ToolOutput(result) = call.execute(&state, guest).await;
+                let tools::ToolOutput(result) = call.execute(&state, guest, &tool_session).await;
                 let tool_call = inference::ChatMessage {
                     role: "assistant".to_string(),
                     content: reply,

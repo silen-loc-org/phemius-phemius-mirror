@@ -1,6 +1,6 @@
 [package]
 name = "phemius"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2024"
 
 [dependencies]
@@ -33,6 +33,9 @@ uuid = { version = "1", features = ["v4"] }
 markdown = "1.0.0"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 qrcode = { version = "0.14", features = ["svg"] }
+
+[dev-dependencies]
+criterion = "0.8"
 
 [lints.clippy]
 all = { level = "warn", priority = -2 }

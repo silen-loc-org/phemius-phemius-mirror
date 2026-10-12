@@ -1,7 +1,7 @@
 # Agent SQL: how it works
 
 The agent can use SQL to answer questions about the music library.
-It does not run model-written SQL against the persistent library database: after the request passes the active-account check, the application reads a limited set of library metadata into a fresh in-memory copy, runs the checked query there, and discards the copy after the call.
+It does not run model-written SQL against the persistent library database: after the request passes the active-account check, the first database tool call reads a limited set of library metadata into a fresh in-memory copy. Further tool calls in that same request reuse the isolated copy; it is discarded when the request ends.
 
 ## Request path
 
@@ -26,7 +26,7 @@ flowchart LR
 
         E --> K[Read ready-track metadata from persistent library DuckDB<br/>guest reads exclude profanity-marked tracks]
         J --> K
-        K --> L[Fresh in-memory DuckDB<br/>Copy at most 20,000 rows of user-facing metadata]
+        K --> L[Request-scoped in-memory DuckDB<br/>Bulk-copy at most 20,000 rows once]
         L --> M[Schema lookup or run guarded query]
     end
 
@@ -67,8 +67,8 @@ The model prompt is guidance, not the security boundary. The parser and sandbox 
 
 ## What the sandbox exposes
 
-- Every tool call creates a new in-memory DuckDB with external access disabled and a 500 MB memory limit.
+- The first database tool call in an Actix request creates an in-memory DuckDB with external access disabled and a 500 MB memory limit. Further tool calls in that request reuse it; a separate request gets a fresh copy.
 - It copies only ready tracks, capped at 20,000 rows, and only these user-facing columns: `title`, `artist`, `album`, `year`, and `genre`.
 - Internals are not copied
 - Query results contain at most 200 rows.
-- The temporary database is dropped after the tool returns.
+- The temporary database is dropped when the request ends.

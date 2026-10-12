@@ -1,7 +1,7 @@
 //! A direct SQL workspace backed by the same guarded sandbox as the agent.
 
 use crate::{
-    agent::tools::ToolCall,
+    agent::tools::{SandboxSession, ToolCall},
     auth::{active_user, is_admin, is_guest},
     state::AppState,
     views::layout,
@@ -60,8 +60,9 @@ pub async fn query(
     let guest = is_guest(&state, identity.as_ref())?;
 
     let sql = form.query.trim().to_string();
+    let session = SandboxSession::default();
     let output = ToolCall::Query { sql: sql.clone() }
-        .execute(&state, guest)
+        .execute(&state, guest, &session)
         .await;
     let results = sql_result_markup(&sql, &output.0);
 

@@ -1,21 +1,22 @@
 //! A throwaway, read-only copy of the music library for the chat agent.
 //!
-//! The agent never runs SQL against the live database. Instead every call
-//! opens a fresh in-memory `DuckDB`, copies the music metadata into it from
-//! the app's own connection, runs one guarded read-only statement there, and
-//! drops the database before returning. That keeps the model away from the
-//! live file, from the audio blobs, and from anything but the music tables —
-//! and nothing survives between calls.
+//! The agent never runs SQL against the live database. Instead the first tool
+//! call in each request opens a fresh in-memory `DuckDB` and copies the music
+//! metadata into it. Further calls in that request run guarded read-only
+//! statements against the same sandbox; it is dropped when the request ends.
+//! That keeps the model away from the live file, audio blobs, and anything but
+//! the music tables, without sharing a sandbox across requests.
 
 use super::sqlguard::guard_read_only_sql;
-use anyhow::{Context, Result};
-use duckdb::{Config, Connection, params_from_iter, types::Value as DuckValue};
+use anyhow::{Context, Result, anyhow};
+use duckdb::{Config, Connection, appender_params_from_iter, types::Value as DuckValue};
 use serde_json::{Value as Json, json};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Rows handed back to the model per query, so one `SELECT *` cannot flood it.
 const MAX_RESULT_ROWS: usize = 200;
 
-/// Rows copied per call, so a huge library cannot exhaust the memory.
+/// Rows copied per request, so a huge library cannot exhaust the memory.
 const MAX_COPIED_ROWS: usize = 20_000;
 
 /// The user-facing metadata for ready tracks copied into the agent's sandbox.
@@ -35,26 +36,64 @@ const SONG_COLUMNS: &[(&str, &str)] = &[
 /// The SQL is parsed and checked by [`guard_read_only_sql`] first: it has to be
 /// a single statement that only reads and must not name a file. The returned
 /// JSON carries the column names, the rows and whether more were available.
+#[cfg(test)]
 pub fn query_songs(library: &Connection, sql: &str, guest: bool) -> Result<Json> {
-    let statement = guard_read_only_sql(sql)?;
-    let sandbox = MusicSandbox::copy_from(library, guest)?;
-    let result = sandbox.run(&statement);
-    drop(sandbox);
-    result
+    SandboxSession::default().query_songs(library, sql, guest)
 }
 
 /// Reports the schema of the music tables, as seen by the same sandbox the
 /// query tool reads, so the model always sees the shape it can query.
+#[cfg(test)]
 pub fn songs_schema(library: &Connection, guest: bool) -> Result<Json> {
-    let sandbox = MusicSandbox::copy_from(library, guest)?;
-    let result = sandbox.schema();
-    drop(sandbox);
-    result
+    SandboxSession::default().songs_schema(library, guest)
+}
+
+/// A fresh sandbox shared by tool calls made during one request.
+///
+/// The session is created per request and never stored in application state.
+/// Its mutex protects `DuckDB`'s non-`Sync` connection while allowing the
+/// session handle to move to Actix's blocking pool.
+#[derive(Clone, Default)]
+pub struct SandboxSession {
+    sandbox: Arc<Mutex<Option<MusicSandbox>>>,
+}
+
+impl SandboxSession {
+    /// Runs a guarded statement in this request's sandbox, creating it on first use.
+    pub fn query_songs(&self, library: &Connection, sql: &str, guest: bool) -> Result<Json> {
+        let statement = guard_read_only_sql(sql)?;
+        let sandbox = self.lock_or_create(library, guest)?;
+        sandbox
+            .as_ref()
+            .expect("sandbox was initialized")
+            .run(&statement)
+    }
+
+    /// Returns the schema from this request's sandbox, creating it on first use.
+    pub fn songs_schema(&self, library: &Connection, guest: bool) -> Result<Json> {
+        let sandbox = self.lock_or_create(library, guest)?;
+        sandbox.as_ref().expect("sandbox was initialized").schema()
+    }
+
+    fn lock_or_create(
+        &self,
+        library: &Connection,
+        guest: bool,
+    ) -> Result<MutexGuard<'_, Option<MusicSandbox>>> {
+        let mut sandbox = self
+            .sandbox
+            .lock()
+            .map_err(|error| anyhow!("music sandbox session lock was poisoned: {error}"))?;
+        if sandbox.is_none() {
+            *sandbox = Some(MusicSandbox::copy_from(library, guest)?);
+        }
+        Ok(sandbox)
+    }
 }
 
 /// An in-memory `DuckDB` holding a copy of the music tables.
 ///
-/// Built once per call and dropped with the value: `Drop` closes the
+/// Built once per request and dropped with the session: `Drop` closes the
 /// connection, which is what releases the in-memory database. There is no
 /// file behind it, so nothing is left on disk or in memory afterwards.
 struct MusicSandbox {
@@ -104,31 +143,32 @@ impl MusicSandbox {
             .prepare(&select)
             .context("reading the music tables for the sandbox")?;
         let mut rows = read.query([])?;
-        let mut insert = connection
-            .prepare(&format!(
-                "INSERT INTO songs VALUES ({placeholders})",
-                placeholders = SONG_COLUMNS
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| format!("?{}", index + 1))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-            .context("preparing the sandbox insert")?;
-        let mut copied = 0;
+        let mut copied_rows = Vec::with_capacity(MAX_COPIED_ROWS);
         while let Some(row) = rows.next()? {
             let values = (0..SONG_COLUMNS.len())
                 .map(|index| row.get::<usize, DuckValue>(index))
                 .collect::<duckdb::Result<Vec<_>>>()
                 .context("reading a music row for the sandbox")?;
-            insert
-                .execute(params_from_iter(values))
-                .context("copying a music row into the sandbox")?;
-            copied += 1;
+            copied_rows.push(values);
         }
+        let copied = copied_rows.len();
         if copied >= MAX_COPIED_ROWS {
             log::warn!("Music sandbox hit the copy cap of {MAX_COPIED_ROWS} rows");
         }
+        let mut appender = connection
+            .appender("songs")
+            .context("opening the sandbox songs appender")?;
+        appender
+            .append_rows(
+                copied_rows
+                    .iter()
+                    .map(|values| appender_params_from_iter(values.iter())),
+            )
+            .context("bulk-appending music rows into the sandbox")?;
+        appender
+            .flush()
+            .context("flushing music rows into the sandbox")?;
+        drop(appender);
         log::debug!("Copied {copied} music rows into a fresh sandbox");
         Ok(Self { connection })
     }

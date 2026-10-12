@@ -7,7 +7,7 @@
 
 mod database;
 
-use self::database::{query_songs, songs_schema};
+pub use self::database::SandboxSession;
 use crate::state::{AppState, database};
 use actix_web::web::{self, Data};
 use serde_json::Value as Json;
@@ -50,12 +50,18 @@ impl ToolCall {
         }
     }
 
-    /// Runs the call against a fresh sandbox and renders the answer.
+    /// Runs the call against this request's sandbox and renders the answer.
     ///
-    /// The blocking `DuckDB` work happens on the blocking pool, so the async
-    /// worker keeps answering while the copy is built and read.
-    pub async fn execute(self, state: &Data<AppState>, guest: bool) -> ToolOutput {
+    /// The sandbox is built on first use and reused by subsequent calls with
+    /// the same session. Blocking `DuckDB` work happens on Actix's blocking pool.
+    pub async fn execute(
+        self,
+        state: &Data<AppState>,
+        guest: bool,
+        session: &SandboxSession,
+    ) -> ToolOutput {
         let state = state.clone();
+        let session = session.clone();
         let job = move || -> Json {
             let library = match database(&state) {
                 Ok(library) => library,
@@ -67,14 +73,20 @@ impl ToolCall {
                 }
             };
             match self {
-                Self::Query { sql } => query_songs(&library, &sql, guest).unwrap_or_else(|error| {
-                    log::info!("Rejected sandbox query: {error:#}");
-                    serde_json::json!({ "error": format!("{error:#}") })
-                }),
-                Self::Discovery => songs_schema(&library, guest).unwrap_or_else(|error| {
-                    log::warn!("Music schema discovery failed: {error:#}");
-                    serde_json::json!({ "error": format!("{error:#}") })
-                }),
+                Self::Query { sql } => {
+                    session
+                        .query_songs(&library, &sql, guest)
+                        .unwrap_or_else(|error| {
+                            log::info!("Rejected sandbox query: {error:#}");
+                            serde_json::json!({ "error": format!("{error:#}") })
+                        })
+                }
+                Self::Discovery => session
+                    .songs_schema(&library, guest)
+                    .unwrap_or_else(|error| {
+                        log::warn!("Music schema discovery failed: {error:#}");
+                        serde_json::json!({ "error": format!("{error:#}") })
+                    }),
             }
         };
         ToolOutput(match web::block(job).await {
